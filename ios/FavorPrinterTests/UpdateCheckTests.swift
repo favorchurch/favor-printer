@@ -369,6 +369,20 @@ extension UpdateCheckTests {
             #expect(evaluate(metadata(schema: 2)) == .failed(.malformed))
         }
 
+        @Test func aSchemaOneDocumentIgnoresRevoked() throws {
+            let baseline = evaluate(metadata())
+            #expect(baseline.prompt != nil)
+            for flag: Any in [true, false, "yes", 1] {
+                var object = try #require(JSONSerialization.jsonObject(with: metadata()) as? [String: Any])
+                object["revoked"] = flag
+                let outcome = evaluate(try JSONSerialization.data(withJSONObject: object))
+                #expect(outcome == baseline, "revoked=\(flag)")
+                let prompt = try #require(outcome.prompt)
+                #expect(prompt.build == 9)
+                #expect(prompt.action == .install(URL(string: otaLink)!))
+            }
+        }
+
         @Test func developmentAndUnknownBuildsNeverPrompt() {
             for kind in [DistributionKind.development, .unknown] {
                 #expect(evaluate(metadataV2(), kind: kind) == .noPrompt(.notApplicable))

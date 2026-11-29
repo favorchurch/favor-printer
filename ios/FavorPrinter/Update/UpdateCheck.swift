@@ -130,16 +130,14 @@ enum UpdateCheck {
 
     private struct Envelope: Decodable { let schemaVersion: Int }
 
-    /// One channel's release. `build` may be a JSON string or integer. `installURL` matters for OTA only. `revoked` is optional
-    /// and withdraws the release; any other field is ignored.
+    /// One channel's release. `build` may be a JSON string or integer. `installURL` matters for OTA only.
     private struct Release: Decodable {
         let version: String
         let build: String
         let released: Bool
-        let revoked: Bool
         let installURL: String?
 
-        private enum Keys: String, CodingKey { case version, build, released, revoked, installURL }
+        private enum Keys: String, CodingKey { case version, build, released, installURL }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
@@ -150,7 +148,6 @@ enum UpdateCheck {
                 build = String(try container.decode(Int.self, forKey: .build))
             }
             released = try container.decode(Bool.self, forKey: .released)
-            revoked = try container.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
             installURL = try container.decodeIfPresent(String.self, forKey: .installURL)
         }
     }
@@ -172,14 +169,24 @@ enum UpdateCheck {
     }
 
     /// Schema 2: `bundleId` plus a release per channel. An entry that does not decode is kept as `nil` instead of failing the
-    /// document, so a broken entry for another channel never hides this install's own entry.
+    /// document, so a broken entry for another channel never hides this install's own entry. Only schema 2 entries may carry
+    /// `revoked`: `true` withdraws the release and a value that is not a bool makes the entry unreadable. Schema 1 never reads it.
     private struct MetadataV2: Decodable {
         let bundleId: String
         let channels: [String: Entry]
 
         struct Entry: Decodable {
             let release: Release?
-            init(from decoder: Decoder) { release = try? Release(from: decoder) }
+            let revoked: Bool
+
+            private enum Keys: String, CodingKey { case revoked }
+
+            init(from decoder: Decoder) {
+                let container = try? decoder.container(keyedBy: Keys.self)
+                let flag: Bool? = container.flatMap { $0.contains(.revoked) ? (try? $0.decode(Bool.self, forKey: .revoked)) : false }
+                revoked = flag ?? false
+                release = flag == nil ? nil : try? Release(from: decoder)
+            }
         }
     }
 
@@ -204,6 +211,7 @@ enum UpdateCheck {
         guard supportedSchemas.contains(envelope.schemaVersion) else { return .failed(.unknownSchema) }
 
         let release: Release
+        var revoked = false
         switch envelope.schemaVersion {
         case 1:
             guard let metadata = try? decoder.decode(MetadataV1.self, from: body), readable(metadata.release)
@@ -217,10 +225,11 @@ enum UpdateCheck {
             guard let entry = metadata.channels[channel] else { return .noPrompt(.missingChannelEntry) }
             guard let own = entry.release, readable(own) else { return .failed(.malformed) }
             release = own
+            revoked = entry.revoked
         }
 
         guard release.released else { return .noPrompt(.notReleased) }
-        guard !release.revoked else { return .noPrompt(.revoked) }
+        guard !revoked else { return .noPrompt(.revoked) }
         guard let latestBuild = parseBuild(release.build), latestBuild > installedBuild else { return .noPrompt(.upToDate) }
 
         let action: UpdateAction
