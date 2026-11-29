@@ -106,9 +106,18 @@ Either:
 
 Registered devices are added to the automatic development profile on the next build with `-allowProvisioningUpdates`.
 
-### 3. Rebuild and export the Internal build
+### 3. Release order for every build
 
-Follow "Internal build" in `ios/README.md` on `main`:
+Use this order for every iPad build, OTA or TestFlight. Flip the release record last, and only after the artifacts are live.
+Do steps 1 and 2 from a clean checkout of a merged `main` commit, as `ios/README.md` requires for the TestFlight archive.
+
+1. **Bump the build number.** In `ios/project.yml`, set `CURRENT_PROJECT_VERSION` (and `MARKETING_VERSION` for a new version)
+   in every app configuration. Keep the DriverKit extension version in step with the app. The OTA build number must be higher
+   than the build on any iPad that should update. Read the **Version** row on a registered OTA iPad and on a TestFlight iPad,
+   and go above the highest build you read. `project.yml` has 4 on this branch, so 5 works only if no iPad already has 5 or
+   higher. Merge the bump before you archive.
+2. **Build and sign both archives.** Build the Internal archive with the commands below, then build the TestFlight archive with
+   the commands in "TestFlight build" in `ios/README.md`. Keep both `.ipa` files.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -120,50 +129,97 @@ xcodebuild -exportArchive -archivePath /tmp/fp-internal/FavorPrinter.xcarchive \
   -exportOptionsPlist Config/ExportOptions.plist -exportPath /tmp/fp-internal/export -allowProvisioningUpdates
 ```
 
-The result is `/tmp/fp-internal/export/FavorPrinter.ipa`. Rename it to `FavorPrinter-iPad-internal.ipa`, the asset name
-the manifest expects.
+   The result is `/tmp/fp-internal/export/FavorPrinter.ipa`. Record its SHA256 with
+   `shasum -a 256 /tmp/fp-internal/export/FavorPrinter.ipa`.
+3. **Replace the `ipad-latest` asset and verify it.** `ipad-latest` is a fixed prerelease. Its asset is replaced for each build,
+   and the install link never changes. The asset name is `FavorPrinter-iPad.ipa`, the name on `ipad-latest` now. Before you
+   upload, confirm that the manifest's software package `url` is the asset URL below (see the manifest check). If it is not,
+   stop. The one-time RSVP PR that points the manifest at this URL comes first.
 
-### 4. Publish a GitHub prerelease
+   Keep a copy of the current asset, so a failed check can be undone:
 
-Create a **prerelease** in `favorchurch/favor-printer` tagged `ipad-internal-<sha>`, where `<sha>` is the short commit
-the build came from, and attach the .ipa. Do not make it a normal release: the Mac app's update feed reads normal
-releases only, and this build must never reach Mac volunteers.
+   ```sh
+   mkdir /tmp/fp-backup
+   curl -fsSL -o /tmp/fp-backup/FavorPrinter-iPad.ipa https://github.com/favorchurch/favor-printer/releases/download/ipad-latest/FavorPrinter-iPad.ipa
+   ```
 
-```sh
-gh release create ipad-internal-<sha> FavorPrinter-iPad-internal.ipa \
-  --repo favorchurch/favor-printer --prerelease --target <sha> \
-  --title "iPad internal <sha>" --notes "Internal iPad build. Development-signed, registered iPads only."
-```
+   Then upload the new build:
 
-### 5. Update RSVP
+   ```sh
+   cp /tmp/fp-internal/export/FavorPrinter.ipa /tmp/fp-internal/FavorPrinter-iPad.ipa
+   gh release upload ipad-latest /tmp/fp-internal/FavorPrinter-iPad.ipa --repo favorchurch/favor-printer --clobber
+   ```
 
-In `rsvp.favor.church`, edit `src/lib/printer/ipadRelease.ts` and change only `IPAD_IPA_URL` (to the new asset URL,
-`https://github.com/favorchurch/favor-printer/releases/download/ipad-internal-<sha>/FavorPrinter-iPad-internal.ipa`)
-and `IPAD_VERSION`. Open a PR. **Merging deploys to production**, so merge only when the asset is already published and
-downloads. The install link operators use stays the fixed `/downloads/ipad/manifest.plist`. Only the asset behind it
-changes.
+   Record the build and commit on the release. Replace N and the SHA:
 
-Then update the iPad release metadata, `/downloads/ipad/update.json`, in the same or a follow-up RSVP PR, **after** the
-asset downloads. Set `channel` to `ota`, `version` and `build` to the new build and `released` to `true`. The format and rules are in
-[UPDATES.md](UPDATES.md#release-metadata-contract-ipad), and [RELEASING.md](RELEASING.md#ipad-update-metadata) says when
-to bump it.
+   ```sh
+   gh release edit ipad-latest --repo favorchurch/favor-printer --notes "Build N from commit <sha>"
+   ```
 
-The current build is `ipad-internal-c9c07ac`.
+   Verify in this order. If a check fails, upload the backup with the same `gh release upload` command, using
+   `/tmp/fp-backup/FavorPrinter-iPad.ipa`, and rerun the SHA256 check. While a bad asset is in place, the `/printer` install
+   link serves it.
 
-### 6. Verify
+   - **SHA256.** Download the asset into a new, empty directory. Its hash must equal the hash recorded in step 2.
 
-After the deploy:
+     ```sh
+     mkdir /tmp/fp-verify
+     curl -fsSL -o /tmp/fp-verify/FavorPrinter-iPad.ipa https://github.com/favorchurch/favor-printer/releases/download/ipad-latest/FavorPrinter-iPad.ipa
+     shasum -a 256 /tmp/fp-verify/FavorPrinter-iPad.ipa
+     ```
 
-```sh
-curl -sI https://rsvp.favor.church/downloads/ipad/manifest.plist | head -1   # expect 200
-curl -s https://rsvp.favor.church/downloads/ipad/manifest.plist | grep -A1 software-package
-curl -s https://rsvp.favor.church/downloads/ipad/update.json                  # expect schemaVersion 1, the new build, released true
-curl -sIL <IPA URL> | grep -E '^HTTP|content-length'                          # expect 200 and a non-trivial size
-```
+   - **Build inside the .ipa.** Expected: `CFBundleIdentifier` is `church.favor.printer.ios`, `CFBundleVersion` is the build from
+     step 1, and `CFBundleShortVersionString` is the version from step 1.
 
-Then install on a registered iPad from the /printer page and run the operator steps above.
+     ```sh
+     unzip -p /tmp/fp-verify/FavorPrinter-iPad.ipa 'Payload/*.app/Info.plist' | plutil -p -
+     ```
 
-### 7. Profile expiry and renewal
+   - **Manifest.** Expected before step 5: the software package `url` is the asset URL above, and `bundle-identifier` is
+     `church.favor.printer.ios`. `bundle-version` may still show the previous build until the RSVP PR in step 5 changes it.
+     Step 6 checks it.
+
+     ```sh
+     curl -fsS https://rsvp.favor.church/downloads/ipad/manifest.plist | plutil -p -
+     ```
+
+4. **Upload the TestFlight build.** Upload the TestFlight `.ipa` with `altool` or Transporter, as `ios/README.md` describes.
+   Wait for App Store Connect to finish processing it. Add the build to the **internal** group only. Do not add it to an external
+   group or submit it for review. The build number App Store Connect shows is the `build` for the `testflight` entry. Check that
+   it is higher than the build on a TestFlight iPad (its Version row). An upload from Xcode Cloud uses `CI_BUILD_NUMBER`, which can
+   be lower than the commit-count builds already on TestFlight iPads. In that case no TestFlight iPad prompts, so do not flip
+   `testflight`.
+5. **Flip the release record (RSVP PR).** After steps 3 and 4 are verified, open a PR in `rsvp.favor.church`. Set `version`,
+   `build` and `released: true` for each channel that is now live: `ota` after step 3, and `testflight` after step 4 is
+   processed and in the internal group. Format and rules are in [UPDATES.md](UPDATES.md#release-metadata-contract-ipad). The install
+   link stays the fixed `/downloads/ipad/manifest.plist`, so do not change `IPAD_IPA_URL` for each build. **Merging deploys to
+   production.** Merge only when the assets above download and verify.
+
+   While the record is still schema 1, it holds one channel, so flip only `ota`. The `testflight` entry waits for the schema 2
+   document. The migration order is in [UPDATES.md](UPDATES.md#migrating-from-schemaversion-1).
+6. **Verify after the deploy.** Expected for schema 2: `jq -e` exits 0 for the OTA check, with `N` replaced by the build from
+   step 1, and a TestFlight check with `M` replaced by the build from step 4 (or the value you planned). If the record stores
+   the build as a number, drop the quotes. Before the migration, expect `.schemaVersion == 1`, `.channel == "ota"` and
+   `.build == "N"` instead.
+
+   ```sh
+   curl -fsS https://rsvp.favor.church/downloads/ipad/update.json | jq -e '.schemaVersion == 2 and .channels.ota.build == "N" and .channels.ota.released == true'
+   curl -fsS https://rsvp.favor.church/downloads/ipad/update.json | jq -e '.channels.testflight.build == "M" and .channels.testflight.released == true'
+   curl -sI https://rsvp.favor.church/downloads/ipad/manifest.plist | head -1
+   curl -fsS https://rsvp.favor.church/downloads/ipad/manifest.plist | plutil -p -
+   curl -sIL https://github.com/favorchurch/favor-printer/releases/download/ipad-latest/FavorPrinter-iPad.ipa | grep -E '^HTTP|content-length' | tail -2
+   ```
+
+   Expected: the manifest returns 200, and its `url`, `bundle-identifier` and `bundle-version` match step 3. The last HTTP line and
+   its `content-length` for the `.ipa` show 200 and the expected size. Then install on a registered iPad from the `/printer` page
+   and run the operator steps above.
+
+To stop offering a build, set that channel's `released` to `false` in an RSVP PR, the same way. This stops prompts only.
+Installed iPads keep the build. It does not stop a fresh install from the `/printer` page, which serves whatever is on
+`ipad-latest`. To stop fresh installs too, replace the asset with a good build (step 3). To move installed iPads off a bad build,
+run this order again with a higher build number. See [UPDATES.md](UPDATES.md#revocation-never-downgrades).
+
+### 4. Profile expiry and renewal
 
 The development profile expires **2027-10-15**. After that date the app stops launching and new installs fail. Before
 then:
@@ -172,7 +228,7 @@ then:
    regenerate it in the developer portal).
 2. Check that every iPad's UDID is still registered. Registered devices count against the team's yearly device limit and
    are only removed at membership renewal.
-3. Publish and update RSVP as in steps 4 to 6, then reinstall on each iPad.
+3. Run the whole release order in section 3 (steps 1 to 6), then reinstall on each iPad.
 
 ## Maintainer runbook: TestFlight
 
@@ -193,8 +249,8 @@ record, the distribution certificate and the API key), the build number rule and
    add the build to one.
 5. **Invite.** Testers get the invitation email. Send them the TestFlight operator runbook above.
 6. **Build expiry.** Every TestFlight build expires **90 days** after upload and then stops launching. Upload a newer
-   build before then, and tell testers to update in TestFlight. The app shows an **Update in TestFlight** button once the metadata (`channel` `testflight`) names the
-   new build (see [UPDATES.md](UPDATES.md)). Unlike the OTA profile, no iPad registration is needed.
+   build before then, and tell testers to update in TestFlight. The app shows an **Update in TestFlight** button once `channels.testflight` in `update.json` names the
+   new build with `released` set to `true` (see [UPDATES.md](UPDATES.md)). Unlike the OTA profile, no iPad registration is needed.
 
 ### Constraints
 

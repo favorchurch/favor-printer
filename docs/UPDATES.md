@@ -36,7 +36,7 @@ The status screen's **Version** row shows the installed version and build.
 **TestFlight builds expire 90 days after upload.** An expired build stops launching. If the card does not appear and the
 app is close to 90 days old, open TestFlight and check for a newer build, or ask a maintainer to upload one. The OTA
 build does not expire this way. Its development profile expires **2027-10-15** (see
-[IPAD-INSTALL.md](IPAD-INSTALL.md#7-profile-expiry-and-renewal)).
+[IPAD-INSTALL.md](IPAD-INSTALL.md#4-profile-expiry-and-renewal)).
 
 No card is shown when the app is up to date, when it is a development build, or when the update check cannot be trusted
 (see [How the iPad decides](#how-the-ipad-decides)). A missing card is never an error. Printing is not affected.
@@ -49,65 +49,142 @@ No card is shown when the app is up to date, when it is a development build, or 
   - **Stable** is offered published stable releases only. Prereleases are excluded.
   - **Preview** is offered the newest published release above its own version, stable or `-beta.N` prerelease.
     Other prerelease names (`-alpha`, `-rc`) and non-version tags are skipped.
-  - The iPad internal builds are published as prereleases tagged `ipad-internal-<sha>`. That is not a version tag, so no
-    Mac on either channel is offered it.
-- **iPad.** Only a metadata file with `"released": true` can show a prompt. The app announces an update only for a
-  build that is already published and installable. Set `released` to `false` to stop prompts.
-- **Revocation stops prompts. It never downgrades.** Pulling a release (Mac: unpublish or supersede it, iPad:
-  `"released": false`) means no device is told to update to it. Devices that already installed it keep running it. To
-  move them off a bad build, ship a **higher** version and build number (see [Rollback](RELEASING.md#rollback)).
+- **iPad.** Only a metadata entry for the iPad's own install channel, with `"released": true`, can show a prompt. The app
+  announces an update only for a build that is already published and installable. Set that channel's `released` to
+  `false` to stop prompts.
+- **iPad internal build.** The iPad internal build is the asset of the prerelease tagged `ipad-latest`, a fixed tag whose
+  asset is replaced for each build. That tag is not a version tag, so no Mac on either channel is offered it.
+- **Revocation stops prompts. It never downgrades.** Pulling a release (Mac: unpublish or supersede it; iPad: set that
+  channel's `"released"` to `false`) means no device is told to update to it. Devices that already installed it keep
+  running it. To move them off a bad build, ship a **higher** version and build number (Mac: see [Rollback](RELEASING.md#rollback);
+  iPad: see [iPad update metadata](RELEASING.md#ipad-update-metadata)).
 
 ## Release metadata contract (iPad)
 
 The iPad reads one JSON document over HTTPS from `UPDATE_METADATA_URL`, which is
 `https://rsvp.favor.church/downloads/ipad/update.json` for the Internal, TestFlight and Release configurations
-(`ios/Config/*.xcconfig`). If the URL is absent, not HTTPS, carries credentials, or is not the production host in a
-Release build, the check stays off.
+(`ios/Config/*.xcconfig`). The Debug configuration reads the same path on `rsvp-preview.favor.church`. If the URL is
+absent, not HTTPS, carries credentials, or is not the production host in a Release build, the check stays off.
+
+The current format is `schemaVersion` 2. It holds one entry per install channel, so OTA and TestFlight builds are
+announced independently. The older single-channel layout, `schemaVersion` 1, is described under
+[Migrating from schemaVersion 1](#migrating-from-schemaversion-1).
+
+```json
+{
+  "schemaVersion": 2,
+  "bundleId": "church.favor.printer.ios",
+  "channels": {
+    "ota": {
+      "version": "0.3.4",
+      "build": "5",
+      "released": true,
+      "installURL": "itms-services://?action=download-manifest&url=https://rsvp.favor.church/downloads/ipad/manifest.plist"
+    },
+    "testflight": {
+      "version": "0.3.4",
+      "build": "612",
+      "released": false
+    }
+  }
+}
+```
+
+The TestFlight `build` in this example is illustrative. Use the build number App Store Connect shows for the uploaded
+TestFlight build.
+
+| Field                         | Type              | Rule                                                                                                                                       |
+| ----------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `schemaVersion`               | integer           | `2` for this layout. `1` is the older layout under [Migrating from schemaVersion 1](#migrating-from-schemaversion-1). Any other value fails closed (no prompt).                                                                                     |
+| `bundleId`                    | string            | Must equal the app's bundle ID, `church.favor.printer.ios`. A different value means no prompt on either channel.                         |
+| `channels`                    | object            | Must be an object with entries keyed by channel: `ota` and `testflight`. A missing or non-object value means no prompt.                 |
+| `channels.<channel>.version`  | string            | Display text, 1 to 32 characters of ASCII letters, digits, `.`, `-`, `+`.                                                                |
+| `channels.<channel>.build`    | string or integer | Digits only, at most 9. Compared as a number, so `10` is newer than `9`. `1.2` or `-3` is unreadable and means no prompt.                |
+| `channels.<channel>.released` | boolean           | `true` only once that channel's artifact is published and installable. `false` means no prompt.                                          |
+| `channels.<channel>.installURL` | string          | `ota` only. Required in the `ota` entry. Leave it out of the `testflight` entry.                                                        |
+
+The iPad reads only the entry for its own install channel. So publishing a `testflight`
+entry does not change what an OTA iPad sees, and the reverse. Keep both entries valid anyway, so one channel's mistake cannot block the other.
+
+`channels.ota.installURL` must be `itms-services://?action=download-manifest&url=<manifest>` and nothing else: no host,
+path (a lone `/` is allowed), port, credentials or fragment, and exactly two query items, one `action` and one `url`. The
+manifest URL must be HTTPS on the same host as the metadata file, with no credentials, port, query or fragment, and its
+path must be exactly `/downloads/ipad/manifest.plist`. Anything else means no prompt.
+
+The document must be at most 64 KiB and the response status must be 200.
+
+### How the iPad decides
+
+The app prompts only when every check passes, in this order: the install is OTA or TestFlight, the installed build number
+is readable, the response is 200 and small enough, the body decodes, `schemaVersion` is `1` or `2`, `bundleId` matches,
+the metadata is for this install's channel with `released` set to `true`, its `build` is **greater than** the installed
+build, and for OTA the `installURL` is valid. For `schemaVersion` 1 the single `channel` must match the install's channel.
+Any failure means no prompt.
+
+Each of these means no prompt:
+
+- `schemaVersion` is not `1` or `2`, for example `3`, `"2"`, or missing.
+- `bundleId` is missing or different.
+- `channels` is missing, is not an object, or has no entry for this install's channel.
+- The entry's `released` is `false`, missing, or not `true`.
+- The entry's `build` is missing, unreadable, longer than 9 digits, or not greater than the installed build. A build equal
+  to or older than the installed one never prompts, so a release never downgrades an iPad.
+- The entry's `version` breaks the display-text rule.
+- The OTA entry's `installURL` is missing or not canonical.
+
+A network error, a non-200 status, a body over 64 KiB, a malformed body or an unknown schema is a failed check. It retries
+later: after the app returns to the foreground at most every 15 minutes, every 6 hours while it stays open, and backing off
+up to 6 hours after repeated failures.
+
+The metadata never installs anything by itself, and a TestFlight build is never pointed at an OTA link.
+
+### Revocation never downgrades
+
+Set a channel's `released` to `false` to stop prompts for that channel. Devices that already installed the build keep it.
+To move them off a bad build, publish a higher `build` for that channel (see
+[iPad update metadata](RELEASING.md#ipad-update-metadata)).
+
+### Migrating from schemaVersion 1
+
+Schema 1 is one object that describes one channel:
 
 ```json
 {
   "schemaVersion": 1,
   "bundleId": "church.favor.printer.ios",
   "channel": "ota",
-  "version": "0.3.0",
-  "build": "412",
+  "version": "0.2.0",
+  "build": "4",
   "released": true,
   "installURL": "itms-services://?action=download-manifest&url=https://rsvp.favor.church/downloads/ipad/manifest.plist"
 }
 ```
 
-| Field           | Type              | Rule                                                                                                                                                                         |
-| --------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | integer           | Must be `1`. Any other value fails the check closed (no prompt).                                                                                                             |
-| `bundleId`      | string            | Must equal the app's bundle ID, `church.favor.printer.ios`. A different value means no prompt.                                                                               |
-| `channel`       | string            | `ota` or `testflight`. Must match how the iPad was installed. A mismatch means no prompt. The file holds one channel, so it announces updates to one install type at a time. |
-| `version`       | string            | Display text, 1 to 32 characters of ASCII letters, digits, `.`, `-`, `+`.                                                                                                    |
-| `build`         | string or integer | Digits only, at most 9. Compared as a number, so `10` is newer than `9`. `1.2` or `-3` is unreadable and fails closed.                                                       |
-| `released`      | boolean           | `true` only once the artifact is published and installable. `false` means no prompt.                                                                                         |
-| `installURL`    | string            | OTA only. Required for `ota`, ignored for `testflight`. See below.                                                                                                           |
+Schema 1 cannot describe both channels, so it cannot announce a TestFlight build without hiding the OTA one. Move to
+schema 2 in this order:
 
-`installURL` must be `itms-services://?action=download-manifest&url=<manifest>` and nothing else: no host, path (a lone
-`/` is allowed), port, credentials or fragment, and exactly two query items, one `action` and one `url`. The manifest
-URL must be HTTPS on the same host as the metadata file, with no credentials, port, query or fragment, and its path must
-be exactly `/downloads/ipad/manifest.plist`. Anything else means no prompt.
+1. Release a build that reads schema 2: `0.3.4` build `5` for OTA, and the TestFlight build from the same commit. The order
+   is in [IPAD-INSTALL.md](IPAD-INSTALL.md#maintainer-runbook-ship-a-build-or-add-an-ipad).
+2. Install that build on each iPad that should keep receiving prompts. A build that reads only schema 1 sees schema 2 as an
+   unknown schema and shows no prompt, so those iPads need a manual install: the fixed install link for OTA iPads, or
+   TestFlight for TestFlight iPads.
+3. Publish the schema 2 document. Map each schema 1 field as shown below. Schema 1 has no state for the other channel, so
+   write that channel's entry with `released` set to `false`. Set it to `true` only for a build that is published and
+   installable on that channel. Setting `ota` `released` to `false` stops every OTA prompt.
 
-The document must be at most 64 KiB and the response status must be 200.
-
-### How the iPad decides
-
-The app prompts only when every check passes, in this order: the install is OTA or TestFlight, the installed build
-number is readable, the response is 200 and small enough, `schemaVersion` is `1`, the fields decode,
-`bundleId` and `channel` match, `released` is `true`, `build` is **greater than** the installed build, and for OTA
-the `installURL` is valid. Any failure means no prompt. A network error, a non-200 status, a malformed body or an
-unknown schema is a failed check, which retries later: after the app returns to the foreground at most every 15
-minutes, every 6 hours while it stays open, and backing off up to 6 hours after repeated failures.
-
-The metadata never installs anything by itself, and a TestFlight build is never pointed at an OTA link.
+| Schema 1                       | Schema 2                                                |
+| ------------------------------ | ------------------------------------------------------- |
+| `schemaVersion`: `1`           | `schemaVersion`: `2`                                    |
+| `bundleId`                     | `bundleId` (unchanged)                                 |
+| `channel`                      | the key under `channels`: `ota` or `testflight`         |
+| `version`, `build`, `released` | the same three fields inside `channels.<channel>`       |
+| `installURL`                   | `channels.ota.installURL` (OTA only)                    |
 
 ### Changing the contract
 
 Any change to the fields above needs a new `schemaVersion`. Old apps fail closed on a version they do not know, so
-publish the new schema only after the app that reads it is out. The decoder is `ios/FavorPrinter/Update/UpdateCheck.swift`.
+publish the new schema only after the app that reads it is installed on the iPads that need prompts. The decoder is
+`ios/FavorPrinter/Update/UpdateCheck.swift`.
 
 ## What install on quit does
 

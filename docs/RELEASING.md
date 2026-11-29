@@ -338,23 +338,43 @@ Volunteers who are stuck on the bad build and cannot update can install the fix-
 
 ## iPad update metadata
 
-Mac updates come from the published GitHub release. The iPad reads `https://rsvp.favor.church/downloads/ipad/update.json`,
-whose format is in [UPDATES.md](UPDATES.md#release-metadata-contract-ipad). Bump it when:
+Mac updates come from the published GitHub release and are not affected by this record. The iPad reads
+`https://rsvp.favor.church/downloads/ipad/update.json`. Its format and rules are in
+[UPDATES.md](UPDATES.md#release-metadata-contract-ipad). The build steps and commands are in
+[IPAD-INSTALL.md](IPAD-INSTALL.md#maintainer-runbook-ship-a-build-or-add-an-ipad).
 
-- **A new OTA build is published.** After the `.ipa` downloads from the URL RSVP serves, set `channel` to `ota`,
-  `version`, `build` and `released: true`. `installURL` stays the fixed manifest link.
-- **A new TestFlight build finishes processing and is added to the internal group.** Set `channel` to `testflight`,
-  `version`, `build` and `released: true`, with no `installURL`.
+The record holds one entry per install channel under `channels`: `ota` and `testflight` (schema 2). Each entry has its own
+`released` flag, so publishing one channel does not change the other. The `ota` entry carries `installURL`, which stays the
+fixed manifest link. The `testflight` entry has no `installURL`. Until the schema 2 document is published, the record is
+schema 1, which holds one channel.
 
-The file is one object with one `channel`. iPads installed through the other channel ignore it and never prompt, so
-publish the file for the channel you want announced.
-- **A build must stop being offered.** Set `released` to `false`. This stops prompts only. It never downgrades an
-  iPad, so ship a higher build to replace a bad one.
+### Release order
 
-**The metadata must never claim an update before its artifact is published and installable.** An early
-`released: true` sends iPads to an install link that fails, or to TestFlight with nothing new. Publish the artifact,
-verify it downloads, then change the metadata, in that order. `build` must always be higher than the build it replaces.
-Changing the field set needs a new `schemaVersion`.
+Run these steps in this order for each iPad build. IPAD-INSTALL.md section 3 has the commands and the checks.
+
+1. Bump `CURRENT_PROJECT_VERSION` (and `MARKETING_VERSION` for a new version) in `ios/project.yml`. Merge the bump.
+2. Build and sign the Internal (OTA) and TestFlight archives from the merged commit.
+3. Replace the `ipad-latest` asset with the Internal `.ipa`. Check its SHA256 against the build, check the build number inside the
+   `.ipa`, and check that the manifest points at the asset.
+4. Upload the TestFlight build and add it to the internal group. Never add it to an external group.
+5. Open the RSVP PR that sets `version`, `build` and `released: true` for each live channel. Merge it only after steps 3 and 4
+   are verified. Merging deploys to production. On schema 1, flip only `ota`.
+6. Verify `update.json` against the expected values, then install on a registered iPad.
+
+### Rules
+
+- **Publish first, then flip.** Set `released` to `true` only after the OTA artifact downloads, or after the TestFlight build
+  has finished processing and is in the internal group. An early `released: true` sends iPads to an install link that fails, or
+  to TestFlight with no new build.
+- **Revoke by setting `released` to `false`** on that channel. It stops prompts only. It never downgrades an iPad, so ship a
+  higher `build` to replace a bad one. It does not stop fresh installs from the `/printer` page, which serves whatever is on
+  `ipad-latest`. To stop those too, replace the asset with a good build (IPAD-INSTALL.md section 3, step 3).
+- **Build numbers go up.** The `build` for a channel must be higher than the build it replaces. The `ota` build is the Internal
+  build's `CURRENT_PROJECT_VERSION`. The `testflight` build is the number App Store Connect shows for the upload. `ios/README.md`
+  sets that number from the commit count on the local TestFlight archive. An Xcode Cloud upload uses `CI_BUILD_NUMBER`, which can
+  be lower. Check the number against a TestFlight iPad before you flip `testflight`.
+- **The migration from `schemaVersion` 1 is one time.** Release the build that reads schema 2 first, install it on the iPads that
+  need prompts, then publish the schema 2 document. Steps are in [UPDATES.md](UPDATES.md#migrating-from-schemaversion-1).
 
 ## What the workflows do
 
