@@ -88,7 +88,7 @@ struct UpdatePrompt: Sendable, Equatable {
 
 /// Decides whether to offer an update. Pure: it reads nothing but its arguments, and every doubt means no prompt.
 enum UpdateCheck {
-    static let supportedSchema = 1
+    static let supportedSchemas: Set<Int> = [1, 2]
     static let maxBodyBytes = 64 * 1024
     static let testFlightURL = URL(string: "itms-beta://")!
     /// Where RSVP serves the OTA install manifest (docs/IPAD-INSTALL.md).
@@ -102,7 +102,7 @@ enum UpdateCheck {
     /// A reason no update is offered although the metadata was read normally.
     enum Skip: Sendable, Equatable {
         case notApplicable, installedBuildUnreadable, upToDate, notReleased
-        case wrongBundle, wrongChannel, missingInstallURL, badInstallURL
+        case wrongBundle, wrongChannel, missingChannelEntry, revoked, missingInstallURL, badInstallURL
     }
 
     /// The metadata could not be fetched or understood. These are the outcomes that back the schedule off.
@@ -128,23 +128,21 @@ enum UpdateCheck {
         }
     }
 
-    /// The published metadata, schema 1. `build` may be a JSON string or integer. `installURL` matters for OTA only.
     private struct Envelope: Decodable { let schemaVersion: Int }
 
-    private struct Metadata: Decodable {
-        let bundleId: String
-        let channel: String
+    /// One channel's release. `build` may be a JSON string or integer. `installURL` matters for OTA only. `revoked` is optional
+    /// and withdraws the release; any other field is ignored.
+    private struct Release: Decodable {
         let version: String
         let build: String
         let released: Bool
+        let revoked: Bool
         let installURL: String?
 
-        private enum Keys: String, CodingKey { case bundleId, channel, version, build, released, installURL }
+        private enum Keys: String, CodingKey { case version, build, released, revoked, installURL }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
-            bundleId = try container.decode(String.self, forKey: .bundleId)
-            channel = try container.decode(String.self, forKey: .channel)
             version = try container.decode(String.self, forKey: .version)
             if let text = try? container.decode(String.self, forKey: .build) {
                 build = text
@@ -152,7 +150,36 @@ enum UpdateCheck {
                 build = String(try container.decode(Int.self, forKey: .build))
             }
             released = try container.decode(Bool.self, forKey: .released)
+            revoked = try container.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
             installURL = try container.decodeIfPresent(String.self, forKey: .installURL)
+        }
+    }
+
+    /// Schema 1: one document holds one channel's release alongside its `bundleId` and `channel`.
+    private struct MetadataV1: Decodable {
+        let bundleId: String
+        let channel: String
+        let release: Release
+
+        private enum Keys: String, CodingKey { case bundleId, channel }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            bundleId = try container.decode(String.self, forKey: .bundleId)
+            channel = try container.decode(String.self, forKey: .channel)
+            release = try Release(from: decoder)
+        }
+    }
+
+    /// Schema 2: `bundleId` plus a release per channel. An entry that does not decode is kept as `nil` instead of failing the
+    /// document, so a broken entry for another channel never hides this install's own entry.
+    private struct MetadataV2: Decodable {
+        let bundleId: String
+        let channels: [String: Entry]
+
+        struct Entry: Decodable {
+            let release: Release?
+            init(from decoder: Decoder) { release = try? Release(from: decoder) }
         }
     }
 
@@ -174,27 +201,42 @@ enum UpdateCheck {
         guard body.count <= maxBodyBytes else { return .failed(.tooLarge) }
         let decoder = JSONDecoder()
         guard let envelope = try? decoder.decode(Envelope.self, from: body) else { return .failed(.malformed) }
-        guard envelope.schemaVersion == supportedSchema else { return .failed(.unknownSchema) }
-        guard let metadata = try? decoder.decode(Metadata.self, from: body),
-              let latestBuild = parseBuild(metadata.build),
-              isDisplayableVersion(metadata.version)
-        else { return .failed(.malformed) }
+        guard supportedSchemas.contains(envelope.schemaVersion) else { return .failed(.unknownSchema) }
 
-        guard metadata.bundleId == expectedBundleID else { return .noPrompt(.wrongBundle) }
-        guard metadata.channel == channel else { return .noPrompt(.wrongChannel) }
-        guard metadata.released else { return .noPrompt(.notReleased) }
-        guard latestBuild > installedBuild else { return .noPrompt(.upToDate) }
+        let release: Release
+        switch envelope.schemaVersion {
+        case 1:
+            guard let metadata = try? decoder.decode(MetadataV1.self, from: body), readable(metadata.release)
+            else { return .failed(.malformed) }
+            guard metadata.bundleId == expectedBundleID else { return .noPrompt(.wrongBundle) }
+            guard metadata.channel == channel else { return .noPrompt(.wrongChannel) }
+            release = metadata.release
+        default:
+            guard let metadata = try? decoder.decode(MetadataV2.self, from: body) else { return .failed(.malformed) }
+            guard metadata.bundleId == expectedBundleID else { return .noPrompt(.wrongBundle) }
+            guard let entry = metadata.channels[channel] else { return .noPrompt(.missingChannelEntry) }
+            guard let own = entry.release, readable(own) else { return .failed(.malformed) }
+            release = own
+        }
+
+        guard release.released else { return .noPrompt(.notReleased) }
+        guard !release.revoked else { return .noPrompt(.revoked) }
+        guard let latestBuild = parseBuild(release.build), latestBuild > installedBuild else { return .noPrompt(.upToDate) }
 
         let action: UpdateAction
         switch distribution {
         case .testFlight:
             action = .openTestFlight
         default:
-            guard let raw = metadata.installURL, !raw.isEmpty else { return .noPrompt(.missingInstallURL) }
+            guard let raw = release.installURL, !raw.isEmpty else { return .noPrompt(.missingInstallURL) }
             guard let url = otaInstallURL(raw, trustedHost: trustedInstallHost) else { return .noPrompt(.badInstallURL) }
             action = .install(url)
         }
-        return .prompt(UpdatePrompt(version: metadata.version, build: latestBuild, action: action))
+        return .prompt(UpdatePrompt(version: release.version, build: latestBuild, action: action))
+    }
+
+    private static func readable(_ release: Release) -> Bool {
+        parseBuild(release.build) != nil && isDisplayableVersion(release.version)
     }
 
     /// Digits only, so "10" outranks "9" and "1.2" or "-3" are unreadable rather than guessed.

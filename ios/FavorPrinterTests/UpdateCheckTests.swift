@@ -28,7 +28,7 @@ private func result(
     UpdateCheck.evaluate(installed: installedBuild, distribution: kind, expectedBundleID: bundleID, trustedInstallHost: host, fetched: fetched)
 }
 
-struct UpdateCheckModelTests {
+struct UpdateCheckTests {
     @Test func aNewerBuildOffersTheOTAInstallLink() throws {
         let outcome = evaluate(metadata())
         let prompt = try #require(outcome.prompt)
@@ -67,11 +67,11 @@ struct UpdateCheckModelTests {
     }
 
     @Test func anUnknownSchemaVersionNeverPrompts() {
-        for schema in [0, 2, 99, -1] {
+        for schema in [0, 3, 99, -1] {
             #expect(evaluate(metadata(schema: schema)) == .failed(.unknownSchema))
         }
         // A future schema may reshape every other field, so it is refused before the fields are read.
-        #expect(evaluate(Data(#"{"schemaVersion":2,"releases":[]}"#.utf8)) == .failed(.unknownSchema))
+        #expect(evaluate(Data(#"{"schemaVersion":3,"releases":[]}"#.utf8)) == .failed(.unknownSchema))
     }
 
     @Test func aWrongBundleIDOrChannelNeverPrompts() {
@@ -198,6 +198,182 @@ struct UpdateCheckModelTests {
         #expect(UpdateCheck.Outcome.failed(.network).isFailure)
         #expect(!UpdateCheck.Outcome.noPrompt(.upToDate).isFailure)
         #expect(!UpdateCheck.Outcome.noPrompt(.notReleased).isFailure)
+    }
+}
+
+private func entry(version: Any = "0.3.4", build: Any = "9", released: Any = true, install: Any? = otaLink) -> [String: Any] {
+    var object: [String: Any] = ["version": version, "build": build, "released": released]
+    if let install { object["installURL"] = install }
+    return object
+}
+
+private func metadataV2(schema: Any = 2, bundle: Any = bundleID, ota: Any? = entry(), testflight: Any? = entry(install: nil)) -> Data {
+    var channels: [String: Any] = [:]
+    if let ota { channels["ota"] = ota }
+    if let testflight { channels["testflight"] = testflight }
+    return try! JSONSerialization.data(withJSONObject: ["schemaVersion": schema, "bundleId": bundle, "channels": channels])
+}
+
+extension UpdateCheckTests {
+    struct SchemaV2Tests {
+        @Test func aNewerOTABuildOffersTheOTAInstallLink() throws {
+            let prompt = try #require(evaluate(metadataV2()).prompt)
+            #expect(prompt.version == "0.3.4")
+            #expect(prompt.build == 9)
+            #expect(prompt.action == .install(URL(string: otaLink)!))
+            let newer = try #require(evaluate(metadataV2(ota: entry(build: 12))).prompt)
+            #expect(newer.build == 12)
+        }
+
+        @Test func aNewerTestFlightBuildOpensTestFlightAndNeverAnOTAURL() throws {
+            // Even an OTA-looking installURL on the TestFlight entry, and a valid OTA entry beside it, are never used.
+            for body in [metadataV2(), metadataV2(testflight: entry(install: otaLink)), metadataV2(testflight: entry(install: "https://evil.example"))] {
+                let prompt = try #require(evaluate(body, kind: .testFlight).prompt)
+                #expect(prompt.action == .openTestFlight)
+                #expect(prompt.action.url == UpdateCheck.testFlightURL)
+                #expect(prompt.action.buttonTitle == "Update in TestFlight")
+            }
+        }
+
+        @Test func aMissingOwnChannelEntryNeverPrompts() {
+            #expect(evaluate(metadataV2(ota: nil)) == .noPrompt(.missingChannelEntry))
+            #expect(evaluate(metadataV2(testflight: nil), kind: .testFlight) == .noPrompt(.missingChannelEntry))
+            #expect(evaluate(metadataV2(ota: nil, testflight: nil)) == .noPrompt(.missingChannelEntry))
+            #expect(evaluate(metadataV2(ota: NSNull()), kind: .ota) == .failed(.malformed))
+            // The other channel's newer entry does not stand in for the missing one.
+            #expect(evaluate(metadataV2(ota: nil, testflight: entry(build: "99")), kind: .ota) == .noPrompt(.missingChannelEntry))
+            #expect(evaluate(Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios","channels":{}}"#.utf8)) == .noPrompt(.missingChannelEntry))
+        }
+
+        @Test func anUnreleasedOwnEntryNeverPrompts() {
+            #expect(evaluate(metadataV2(ota: entry(released: false))) == .noPrompt(.notReleased))
+            #expect(evaluate(metadataV2(testflight: entry(released: false, install: nil)), kind: .testFlight) == .noPrompt(.notReleased))
+            // The other channel being released does not matter.
+            #expect(evaluate(metadataV2(ota: entry(released: false), testflight: entry(install: nil)), kind: .ota) == .noPrompt(.notReleased))
+            #expect(evaluate(metadataV2(ota: entry(), testflight: entry(released: false, install: nil)), kind: .testFlight) == .noPrompt(.notReleased))
+        }
+
+        @Test func anEqualOrOlderOwnBuildNeverPromptsEvenWhenTheOtherChannelIsNewer() {
+            for build in ["4", "3", "0"] {
+                #expect(evaluate(metadataV2(ota: entry(build: build), testflight: entry(build: "50", install: nil))) == .noPrompt(.upToDate))
+                #expect(evaluate(metadataV2(ota: entry(build: "50"), testflight: entry(build: build, install: nil)), kind: .testFlight) == .noPrompt(.upToDate))
+            }
+            // A newer marketing version does not matter when the build is not newer.
+            #expect(evaluate(metadataV2(ota: entry(version: "9.9.9", build: "4"))) == .noPrompt(.upToDate))
+        }
+
+        @Test func aWrongBundleIDNeverPrompts() {
+            for bundle in ["church.favor.printer.ios.tests", ""] {
+                #expect(evaluate(metadataV2(bundle: bundle)) == .noPrompt(.wrongBundle))
+                #expect(evaluate(metadataV2(bundle: bundle), kind: .testFlight) == .noPrompt(.wrongBundle))
+            }
+        }
+
+        @Test func anOTAEntryNeedsACanonicalInstallURL() {
+            #expect(evaluate(metadataV2(ota: entry(install: nil))) == .noPrompt(.missingInstallURL))
+            #expect(evaluate(metadataV2(ota: entry(install: ""))) == .noPrompt(.missingInstallURL))
+            let bad = [
+                "https://rsvp.favor.church/downloads/ipad/FavorPrinter.ipa",
+                "itms-services://?action=download-manifest&url=https://evil.example/downloads/ipad/manifest.plist",
+                "itms-services://?action=download-manifest&url=http://rsvp.favor.church/downloads/ipad/manifest.plist",
+                "itms-services://evil.example?action=download-manifest&url=https://rsvp.favor.church/downloads/ipad/manifest.plist",
+                "itms-services://?action=download-manifest&url=https://rsvp.favor.church/downloads/ipad/manifest.plist&extra=1",
+                "itms-services://?action=download-manifest&url=https://rsvp.favor.church/other/manifest.plist",
+                "javascript:alert(1)",
+            ]
+            for link in bad {
+                #expect(evaluate(metadataV2(ota: entry(install: link))) == .noPrompt(.badInstallURL), "\(link)")
+            }
+        }
+
+        @Test func anInstallsOwnEntryIsTheOnlyOneRead() throws {
+            // A broken entry for the other channel does not hide this install's valid entry.
+            let broken: [Any] = ["text", 7, NSNull(), [String: Any](), entry(build: "4.1"), entry(version: ""), entry(released: "yes")]
+            for other in broken {
+                let ota = try #require(evaluate(metadataV2(testflight: other), kind: .ota).prompt)
+                #expect(ota.action == .install(URL(string: otaLink)!))
+                let testFlight = try #require(evaluate(metadataV2(ota: other), kind: .testFlight).prompt)
+                #expect(testFlight.action == .openTestFlight)
+            }
+            // A broken own entry fails the check even when the other channel is valid.
+            for own in broken {
+                #expect(evaluate(metadataV2(ota: own), kind: .ota) == .failed(.malformed))
+                #expect(evaluate(metadataV2(testflight: own), kind: .testFlight) == .failed(.malformed))
+            }
+        }
+
+        @Test func malformedMetadataNeverPrompts() {
+            let bad: [Data] = [
+                metadataV2(ota: entry(build: "-1")), metadataV2(ota: entry(build: "")), metadataV2(ota: entry(build: "abc")),
+                metadataV2(ota: entry(build: 1.5)), metadataV2(ota: entry(build: "99999999999999999999")),
+                metadataV2(ota: entry(version: "")), metadataV2(ota: entry(version: "<b>1</b>")),
+                metadataV2(ota: entry(version: String(repeating: "1", count: 40))), metadataV2(ota: entry(released: "yes")),
+                metadataV2(bundle: 7), metadataV2(schema: "2"),
+                Data(#"{"schemaVersion":2}"#.utf8), Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios"}"#.utf8),
+                Data(#"{"schemaVersion":2,"channels":{}}"#.utf8), Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios","channels":[]}"#.utf8),
+                Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios","channels":null}"#.utf8),
+            ]
+            for body in bad {
+                let outcome = evaluate(body)
+                #expect(outcome.prompt == nil)
+                #expect(outcome == .failed(.malformed), "\(String(decoding: body, as: UTF8.self))")
+            }
+        }
+
+        @Test func theRSVPServedInstallURLInEitherEncodingPrompts() throws {
+            let encoded = "itms-services://?action=download-manifest&url=https%3A%2F%2Frsvp.favor.church%2Fdownloads%2Fipad%2Fmanifest.plist"
+            let plain = "itms-services://?action=download-manifest&url=https://rsvp.favor.church/downloads/ipad/manifest.plist"
+            for link in [encoded, plain] {
+                let prompt = try #require(evaluate(metadataV2(ota: entry(install: link))).prompt)
+                #expect(prompt.action == .install(URL(string: link)!))
+            }
+            let raw = Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios","channels":{"ota":{"version":"0.3.4","build":"5","released":true,"installURL":"\#(encoded)"},"testflight":{"version":"0.3.4","build":"5","released":false}}}"#.utf8)
+            let prompt = try #require(evaluate(raw, installedBuild: InstalledBuild(version: "0.3.3", build: "4")).prompt)
+            #expect(prompt.action == .install(URL(string: encoded)!))
+            #expect(prompt.build == 5)
+        }
+
+        @Test func unknownEntryFieldsAreIgnored() throws {
+            let extra = entry().merging(["history": [["version": "0.3.3", "build": "4"]], "notes": "x", "revoked": false, "future": ["a": 1]]) { $1 }
+            let prompt = try #require(evaluate(metadataV2(ota: extra)).prompt)
+            #expect(prompt.build == 9)
+            let withTopLevel = Data(#"{"schemaVersion":2,"bundleId":"church.favor.printer.ios","generatedAt":"2026-11-29","channels":{"ota":{"version":"0.3.4","build":"9","released":true,"history":[],"installURL":"itms-services://?action=download-manifest&url=https%3A%2F%2Frsvp.favor.church%2Fdownloads%2Fipad%2Fmanifest.plist"}}}"#.utf8)
+            #expect(evaluate(withTopLevel).prompt != nil)
+        }
+
+        @Test func aRevokedOwnEntryNeverPrompts() {
+            let revoked = entry().merging(["revoked": true]) { $1 }
+            #expect(evaluate(metadataV2(ota: revoked)) == .noPrompt(.revoked))
+            let revokedTestFlight = entry(install: nil).merging(["revoked": true]) { $1 }
+            #expect(evaluate(metadataV2(testflight: revokedTestFlight), kind: .testFlight) == .noPrompt(.revoked))
+            // Only the install's own entry counts.
+            #expect(evaluate(metadataV2(testflight: revokedTestFlight), kind: .ota).prompt != nil)
+            #expect(evaluate(metadataV2(ota: revoked), kind: .testFlight).prompt != nil)
+            // An unreadable revoked flag fails closed.
+            let unreadable = entry().merging(["revoked": "no"]) { $1 }
+            #expect(evaluate(metadataV2(ota: unreadable)) == .failed(.malformed))
+        }
+
+        @Test func aFutureSchemaVersionFailsClosed() {
+            for schema in [3, 4, 99] {
+                #expect(evaluate(metadataV2(schema: schema)) == .failed(.unknownSchema))
+                #expect(evaluate(metadataV2(schema: schema), kind: .testFlight) == .failed(.unknownSchema))
+            }
+            #expect(evaluate(Data(#"{"schemaVersion":3,"releases":[]}"#.utf8)) == .failed(.unknownSchema))
+        }
+
+        @Test func aSchemaOneDocumentKeepsItsOwnShape() {
+            #expect(evaluate(metadata()).prompt != nil)
+            // The per-channel shape under schemaVersion 1, and the flat shape under schemaVersion 2, are both unreadable.
+            #expect(evaluate(Data(#"{"schemaVersion":1,"bundleId":"church.favor.printer.ios","channels":{}}"#.utf8)) == .failed(.malformed))
+            #expect(evaluate(metadata(schema: 2)) == .failed(.malformed))
+        }
+
+        @Test func developmentAndUnknownBuildsNeverPrompt() {
+            for kind in [DistributionKind.development, .unknown] {
+                #expect(evaluate(metadataV2(), kind: kind) == .noPrompt(.notApplicable))
+            }
+        }
     }
 }
 
