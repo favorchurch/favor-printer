@@ -101,6 +101,7 @@ TestFlight build.
 | `channels.<channel>.version`  | string            | Display text, 1 to 32 characters of ASCII letters, digits, `.`, `-`, `+`.                                                                |
 | `channels.<channel>.build`    | string or integer | Digits only, at most 9. Compared as a number, so `10` is newer than `9`. `1.2` or `-3` is unreadable and means no prompt.                |
 | `channels.<channel>.released` | boolean           | `true` only once that channel's artifact is published and installable. `false` means no prompt.                                          |
+| `channels.<channel>.revoked` | boolean | Optional, `schemaVersion` 2 only. Absent means `false`. `true` means no prompt on that channel, even when `released` is `true`. A non-boolean value fails the check, so no prompt. |
 | `channels.<channel>.installURL` | string          | `ota` only. Required in the `ota` entry. Leave it out of the `testflight` entry.                                                        |
 
 The iPad reads only the entry for its own install channel. So publishing a `testflight`
@@ -117,8 +118,8 @@ The document must be at most 64 KiB and the response status must be 200.
 
 The app prompts only when every check passes, in this order: the install is OTA or TestFlight, the installed build number
 is readable, the response is 200 and small enough, the body decodes, `schemaVersion` is `1` or `2`, `bundleId` matches,
-the metadata is for this install's channel with `released` set to `true`, its `build` is **greater than** the installed
-build, and for OTA the `installURL` is valid. For `schemaVersion` 1 the single `channel` must match the install's channel.
+the metadata is for this install's channel with `released` set to `true` and, on `schemaVersion` 2, `revoked` not `true`, its `build` is **greater than** the installed
+build, and for OTA the `installURL` is valid. For `schemaVersion` 1 the single `channel` must match the install's channel. A `schemaVersion` 1 document has no `revoked` field, so a `revoked` key there is ignored.
 Any failure means no prompt.
 
 Each of these means no prompt:
@@ -131,6 +132,7 @@ Each of these means no prompt:
   to or older than the installed one never prompts, so a release never downgrades an iPad.
 - The entry's `version` breaks the display-text rule.
 - The OTA entry's `installURL` is missing or not canonical.
+- On `schemaVersion` 2, the entry's `revoked` is `true`. A `revoked` that is not a boolean fails the check, so no prompt.
 
 A network error, a non-200 status, a body over 64 KiB, a malformed body or an unknown schema is a failed check. It retries
 later: after the app returns to the foreground at most every 15 minutes, every 6 hours while it stays open, and backing off
@@ -140,7 +142,7 @@ The metadata never installs anything by itself, and a TestFlight build is never 
 
 ### Revocation never downgrades
 
-Set a channel's `released` to `false` to stop prompts for that channel. Devices that already installed the build keep it.
+Set a channel's `released` to `false` to stop prompts for that channel. It works for every reader, including apps that do not know `revoked`. On `schemaVersion` 2, `revoked: true` also stops prompts for that channel, even when `released` is `true`, and RSVP writes `released: false` for a revoked entry anyway. A `schemaVersion` 1 document has no `revoked` field. Devices that already installed the build keep it.
 To move them off a bad build, publish a higher `build` for that channel (see
 [iPad update metadata](RELEASING.md#ipad-update-metadata)).
 
@@ -179,6 +181,8 @@ schema 2 in this order:
 | `channel`                      | the key under `channels`: `ota` or `testflight`         |
 | `version`, `build`, `released` | the same three fields inside `channels.<channel>`       |
 | `installURL`                   | `channels.ota.installURL` (OTA only)                    |
+
+Schema 1 has no `revoked` field. Schema 2 `revoked` is optional and starts absent, which means `false`.
 
 ### Changing the contract
 
