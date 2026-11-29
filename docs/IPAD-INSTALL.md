@@ -210,6 +210,15 @@ xcodebuild -exportArchive -archivePath /tmp/fp-internal/FavorPrinter.xcarchive \
    curl -sIL https://github.com/favorchurch/favor-printer/releases/download/ipad-latest/FavorPrinter-iPad.ipa | grep -E '^HTTP|content-length' | tail -2
    ```
 
+   Download the asset the way the manifest serves it, and compare its hash with the step 2 hash:
+
+   ```sh
+   curl -fsSL -o /tmp/fp-verify/served.ipa https://github.com/favorchurch/favor-printer/releases/download/ipad-latest/FavorPrinter-iPad.ipa
+   shasum -a 256 /tmp/fp-verify/served.ipa
+   ```
+
+   The hash must equal the step 2 hash.
+
    Expected: the manifest returns 200, and its `url`, `bundle-identifier` and `bundle-version` match step 3. The last HTTP line and
    its `content-length` for the `.ipa` show 200 and the expected size. Then install on a registered iPad from the `/printer` page
    and run the operator steps above.
