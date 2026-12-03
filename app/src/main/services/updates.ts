@@ -5,11 +5,24 @@
  * printing and never hides an update that is already downloaded.
  */
 
+import type { UpdateStatusReport } from "../../../../vendor/relay/protocol";
+import type { HeartbeatIdentity } from "../../../../vendor/relay/relay";
 import type { ReconciliationState } from "../../../../vendor/relay/status";
 import type { UpdateChannel, UpdateState } from "../../shared";
 import { systemTimers, type Timers } from "./timers";
 
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+/** The only error text the cloud ever gets. The updater's own message can hold a URL or a file path. */
+export const UPDATE_CHECK_FAILED_LABEL = "Update check failed";
+
+/** What the cloud accepts as `availableVersion`: 1 to 64 characters, led by a letter or digit. A version outside it is left out. */
+const REPORTABLE_VERSION = /^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,63}$/;
+
+type LastCheck = { channel: UpdateChannel; checkedAt: string; outcome: "up_to_date" | "update_available" | "failed"; version?: string };
+
+const reportableVersion = (version: string | undefined) =>
+  version !== undefined && REPORTABLE_VERSION.test(version) ? { availableVersion: version } : {};
 
 export type UpdaterEvent =
   | { kind: "checking" }
@@ -61,6 +74,8 @@ export type UpdateController = {
   state(): UpdateState;
   /** ISO time of the last check that got an answer from the feed, or null. */
   lastCheckedAt(): string | null;
+  /** The host's last update check, for the relay heartbeat. `updateStatus` is absent until a check has finished. */
+  heartbeatIdentity(): Pick<HeartbeatIdentity, "updateStatus">;
   /** Call when the volunteer quits. Installs now, or waits for `jobsSettled`. */
   beforeQuit(jobInFlight: boolean, pendingEntries: number, reconciliation: ReconciliationState): InstallDecision;
   /** Call when the in-flight job has finished. Installs an update deferred by `beforeQuit`. */
@@ -86,6 +101,8 @@ export function createUpdateController(deps: {
   let installPending = false;
   let installed = false;
   let checkedAt: string | null = null;
+  let channel = deps.channel;
+  let lastCheck: LastCheck | null = null;
   let noRelayCheck: () => boolean = () => false;
 
   const set = (next: UpdateState) => {
@@ -101,6 +118,25 @@ export function createUpdateController(deps: {
     deps.onChecked?.(checkedAt);
   };
 
+  const recordCheck = (outcome: LastCheck["outcome"], version?: string) => {
+    lastCheck = { channel, checkedAt: now().toISOString(), outcome, ...(version === undefined ? {} : { version }) };
+  };
+
+  /** A downloaded update stays the headline until it installs: a later check does not hide it. */
+  const updateStatus = (): UpdateStatusReport | undefined => {
+    if (!lastCheck) return undefined;
+    const readyVersion = state.kind === "ready" ? state.version : undefined;
+    const outcome = readyVersion === undefined ? lastCheck.outcome : "update_available";
+    return {
+      channel: lastCheck.channel,
+      mechanism: "ota",
+      checkedAt: lastCheck.checkedAt,
+      outcome,
+      ...(outcome === "update_available" ? reportableVersion(readyVersion ?? lastCheck.version) : {}),
+      ...(outcome === "failed" ? { error: UPDATE_CHECK_FAILED_LABEL } : {}),
+    };
+  };
+
   /** Never twice: the app is already on its way out after the first. */
   const install = () => {
     if (installed) return;
@@ -109,7 +145,11 @@ export function createUpdateController(deps: {
   };
 
   const handle = (event: UpdaterEvent) => {
-    if (event.kind === "available" || event.kind === "not-available" || event.kind === "downloaded") answered();    // A downloaded update stays offered whatever a later check reports.
+    if (event.kind === "available" || event.kind === "not-available" || event.kind === "downloaded") answered();
+    if (event.kind === "available" || event.kind === "downloaded") recordCheck("update_available", event.version);
+    else if (event.kind === "not-available") recordCheck("up_to_date");
+    else if (event.kind === "error") recordCheck("failed");
+    // A downloaded update stays offered whatever a later check reports.
     if (state.kind === "ready" && event.kind !== "downloaded") return;
     switch (event.kind) {
       case "checking":
@@ -161,13 +201,18 @@ export function createUpdateController(deps: {
       if (interval !== null) timers.clearInterval(interval);
       interval = null;
     },
-    async setChannel(channel) {
-      adapter.configure(channelSettings(channel));
+    async setChannel(next) {
+      channel = next;
+      adapter.configure(channelSettings(next));
       await checkNow();
     },
     checkNow,
     state: () => state,
     lastCheckedAt: () => checkedAt,
+    heartbeatIdentity() {
+      const status = updateStatus();
+      return status ? { updateStatus: status } : {};
+    },
     setNoRelayEmptySpool(check) {
       noRelayCheck = check;
     },
