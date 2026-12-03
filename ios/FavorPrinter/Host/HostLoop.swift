@@ -64,6 +64,8 @@ actor HostLoop {
     private let timing: Timing
     private let now: @Sendable () -> Date
     private let onStatus: (@Sendable (HostStatus) -> Void)?
+    /// The update status to put in each heartbeat, read when the beat is built. Nil result: the beat carries none.
+    private let updateStatus: (@Sendable () async -> RelayUpdateStatus?)?
     private let log = Logger(subsystem: "church.favor.printer.ios", category: "host-loop")
 
     private var loopTask: Task<Void, Never>?
@@ -96,7 +98,8 @@ actor HostLoop {
         identity: HostIdentity = .current,
         timing: Timing = Timing(),
         now: @escaping @Sendable () -> Date = { Date() },
-        onStatus: (@Sendable (HostStatus) -> Void)? = nil
+        onStatus: (@Sendable (HostStatus) -> Void)? = nil,
+        updateStatus: (@Sendable () async -> RelayUpdateStatus?)? = nil
     ) {
         self.relay = relay
         self.transport = transport
@@ -105,6 +108,7 @@ actor HostLoop {
         self.timing = timing
         self.now = now
         self.onStatus = onStatus
+        self.updateStatus = updateStatus
     }
 
     var currentStatus: HostStatus { status }
@@ -266,6 +270,7 @@ actor HostLoop {
     private func heartbeatBody(_ printer: PrinterState, at date: Date, lifecycle: RelayLifecycle) async -> RelayHeartbeatRequest {
         let ids = servedPrinterIds
         let checkedAt = date.formatted(.iso8601)
+        let update = await updateStatus?()
         return RelayHeartbeatRequest(
             printerIds: ids,
             relayVersion: identity.appVersion,
@@ -277,7 +282,8 @@ actor HostLoop {
             osVersion: identity.osVersion,
             printerAttached: printer.attached,
             hostKind: .ipad,
-            lifecycle: lifecycle
+            lifecycle: lifecycle,
+            updateStatus: update
         )
     }
 

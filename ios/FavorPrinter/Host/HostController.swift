@@ -213,6 +213,8 @@ final class HostController {
 
     @ObservationIgnored private var relay: (any HostRelay)?
     @ObservationIgnored private var loop: HostLoop?
+    /// Where each heartbeat reads the update status. Set once at launch, after the update checker exists.
+    @ObservationIgnored var updateStatusSource: (@MainActor () -> RelayUpdateStatus?)?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycle: Task<Void, Never>?
     @ObservationIgnored private var isForeground = false
@@ -698,7 +700,8 @@ final class HostController {
         relay = newRelay
         loop = HostLoop(
             relay: newRelay, transport: transport, spool: spool, identity: identity, timing: timing, now: now,
-            onStatus: { continuation.yield($0) }
+            onStatus: { continuation.yield($0) },
+            updateStatus: { [weak self] in await self?.updateStatusSource?() }
         )
         statusTask = Task { [weak self] in
             for await status in stream { self?.apply(status) }

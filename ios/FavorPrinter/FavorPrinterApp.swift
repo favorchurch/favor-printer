@@ -35,10 +35,14 @@ struct FavorPrinterApp: App {
             configError = "This build has no valid HTTPS RSVP address."
             return
         }
-        do { host = try HostController.make(baseURL: config.rsvpBaseURL) } catch {
+        let controller: HostController
+        do { controller = try HostController.make(baseURL: config.rsvpBaseURL) } catch {
             configError = "The print queue on this iPad could not be opened."
             return
         }
-        updates = UpdateChecker.live(config: config)
+        let checker = UpdateChecker.live(config: config)
+        controller.updateStatusSource = { checker.lastReport }
+        host = controller
+        updates = checker
     }
 }

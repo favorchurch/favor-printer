@@ -48,8 +48,12 @@ final class UpdateChecker {
 
     let installed: InstalledBuild
     private(set) var prompt: UpdatePrompt?
+    /// What the last completed check found, as the heartbeat reports it. Nil until a check has completed, and after one
+    /// that found nothing worth reporting. A cancelled check leaves it as it was.
+    private(set) var lastReport: RelayUpdateStatus?
 
     @ObservationIgnored private let distribution: DistributionKind
+    @ObservationIgnored private let reportChannel: RelayUpdateStatus.Channel?
     @ObservationIgnored private let expectedBundleID: String
     @ObservationIgnored private let metadataURL: URL?
     @ObservationIgnored private let fetch: Fetch
@@ -62,6 +66,7 @@ final class UpdateChecker {
         distribution: DistributionKind,
         expectedBundleID: String,
         metadataURL: URL?,
+        reportChannel: RelayUpdateStatus.Channel? = nil,
         fetch: @escaping Fetch = { await UpdateMetadataFetcher.fetch($0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -69,6 +74,7 @@ final class UpdateChecker {
         self.distribution = distribution
         self.expectedBundleID = expectedBundleID
         self.metadataURL = metadataURL
+        self.reportChannel = reportChannel
         self.fetch = fetch
         self.now = now
     }
@@ -78,7 +84,8 @@ final class UpdateChecker {
             installed: .current(bundle: bundle),
             distribution: .current(bundle: bundle),
             expectedBundleID: bundle.bundleIdentifier ?? "",
-            metadataURL: config.updateMetadataURL
+            metadataURL: config.updateMetadataURL,
+            reportChannel: config.updateChannel
         )
     }
 
@@ -99,8 +106,22 @@ final class UpdateChecker {
             trustedInstallHost: metadataURL.host,
             fetched: fetched
         )
-        policy.record(failed: outcome.isFailure, at: now())
+        let checkedAt = now()
+        policy.record(failed: outcome.isFailure, at: checkedAt)
         prompt = outcome.prompt
+        lastReport = report(outcome, checkedAt: checkedAt)
+    }
+
+    private func report(_ outcome: UpdateCheck.Outcome, checkedAt: Date) -> RelayUpdateStatus? {
+        guard let mechanism = distribution.reportMechanism, let reported = outcome.reported else { return nil }
+        return RelayUpdateStatus(
+            channel: reportChannel,
+            mechanism: mechanism,
+            checkedAt: checkedAt.formatted(.iso8601),
+            availableVersion: reported.availableVersion,
+            outcome: reported.outcome,
+            error: reported.error
+        )
     }
 
     /// Checks on entering the foreground, then again every 6 hours until cancelled (the screen leaves the foreground).

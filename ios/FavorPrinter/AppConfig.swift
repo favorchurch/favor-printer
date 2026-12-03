@@ -25,6 +25,15 @@ struct AppConfig: Sendable, Equatable {
     /// Where the iPad update metadata lives. Nil when absent or unusable: the update check then stays off and the app runs normally.
     let updateMetadataURL: URL?
 
+    /// The RSVP environment this build talks to, as the heartbeat names it. Nil for any other host.
+    var updateChannel: RelayUpdateStatus.Channel? {
+        switch rsvpBaseURL.host?.lowercased() {
+        case Self.productionHost: .stable
+        case Self.previewHost: .preview
+        default: nil
+        }
+    }
+
     enum Failure: Error, Equatable {
         case missing
         case insecure
