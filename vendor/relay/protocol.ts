@@ -56,6 +56,23 @@ export type PrinterProbe = {
   status?: "status_unknown";
 };
 
+/**
+ * The host's last update check. Optional on the heartbeat and every member is optional: the cloud keeps
+ * the members that validate and drops the rest, and a beat without the object leaves what it stored.
+ * Limits and sanitizing: docs/printing/favor-printer.md ("Heartbeat update status").
+ */
+export type UpdateStatusReport = {
+  channel?: "stable" | "preview";
+  mechanism?: "ota" | "testflight";
+  /** ISO 8601 instant of the last check. */
+  checkedAt?: string;
+  /** At most 64 characters. */
+  availableVersion?: string;
+  outcome?: "up_to_date" | "update_available" | "failed";
+  /** At most 200 characters. The cloud strips URLs, paths, query strings and tokens. */
+  error?: string;
+};
+
 export type HeartbeatRequest = {
   printerIds: string[];
   relayVersion: string;
@@ -69,6 +86,8 @@ export type HeartbeatRequest = {
   hostKind?: "mac" | "ipad";
   /** Optional. "paused" is the last beat an iPad host sends when it goes to the background. Absent means active. */
   lifecycle?: "active" | "paused";
+  /** Optional. Absent from older clients and from hosts that have not checked for an update. */
+  updateStatus?: UpdateStatusReport;
 };
 
 export type HeartbeatResponse = {
