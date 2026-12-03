@@ -172,6 +172,49 @@ describe("pause, resume and printerAttached", () => {
   });
 });
 
+describe("updateStatus", () => {
+  const STATUS = { channel: "stable", mechanism: "ota", checkedAt: "2026-12-03T09:00:00.000Z", outcome: "up_to_date" } as const;
+
+  it("sends no updateStatus at start until one is set", async () => {
+    const { supervisor, last } = setup();
+    await supervisor.start();
+    expect(last().messages[0]).not.toHaveProperty("options.updateStatus");
+  });
+
+  it("forwards each report exactly as the relay parses it", async () => {
+    const { supervisor, last } = setup();
+    await supervisor.start();
+    const next = { ...STATUS, outcome: "failed", error: "Update check failed" } as const;
+    supervisor.setUpdateStatus(STATUS);
+    supervisor.setUpdateStatus(next);
+    const forwarded = last().messages.slice(1);
+    expect(forwarded).toEqual([
+      { type: "updateStatus", status: STATUS },
+      { type: "updateStatus", status: next },
+    ]);
+    expect(forwarded.map(parseParentMessage)).toEqual(forwarded);
+  });
+
+  it("sends a report set before the first start with the start options", async () => {
+    const { supervisor, last } = setup();
+    supervisor.setUpdateStatus(STATUS);
+    await supervisor.start();
+    expect(last().messages[0]).toMatchObject({ type: "start", options: { updateStatus: STATUS } });
+  });
+
+  it("sends the latest report to a relay that restarts after a crash", async () => {
+    const { supervisor, children, last, timers } = setup();
+    await supervisor.start();
+    supervisor.setUpdateStatus(STATUS);
+    const latest = { ...STATUS, outcome: "update_available", availableVersion: "0.5.0" } as const;
+    supervisor.setUpdateStatus(latest);
+    last().emitExit(1);
+    fireTimer(timers, 1000);
+    await vi.waitFor(() => expect(children).toHaveLength(2));
+    expect(children[1].messages[0]).toMatchObject({ type: "start", options: { updateStatus: latest } });
+  });
+});
+
 describe("testPrint", () => {
   it("forwards the request and resolves with the relay's answer", async () => {
     const { supervisor, last } = setup();

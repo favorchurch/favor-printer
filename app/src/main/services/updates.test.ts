@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { UpdateStatusReport } from "../../../../vendor/relay/protocol";
 import type { UpdateChannel, UpdateState } from "../../shared";
 import { createFakeTimers } from "./testing/fakes";
 import {
@@ -17,6 +18,7 @@ function setup(
     check?: () => Promise<void>;
     now?: () => Date;
     onChecked?: (checkedAt: string) => void;
+    onStatus?: (status: UpdateStatusReport) => void;
     noRelayEmptySpool?: () => boolean;
   } = {},
 ) {
@@ -38,6 +40,7 @@ function setup(
     timers: fake.timers,
     now: options.now,
     onChecked: options.onChecked,
+    onStatus: options.onStatus,
   });
   if (options.noRelayEmptySpool) controller.setNoRelayEmptySpool(options.noRelayEmptySpool);
   return { adapter, controller, fake, states, emit: (event: UpdaterEvent) => listener(event) };
@@ -446,5 +449,60 @@ describe("heartbeat update status", () => {
     const { controller, emit } = timed({ channel: "preview" });
     emit({ kind: "not-available" });
     expect(controller.heartbeatIdentity().updateStatus?.channel).toBe("preview");
+  });
+});
+
+
+describe("handing the report to the relay", () => {
+  const AT = "2026-12-03T09:00:00.000Z";
+  const seen = () => {
+    const reports: UpdateStatusReport[] = [];
+    return { reports, ...setup({ now: () => new Date(AT), onStatus: (status) => reports.push(status) }) };
+  };
+
+  it("hands over nothing before a check has finished", () => {
+    const { reports, emit, controller } = seen();
+    controller.start();
+    emit({ kind: "checking" });
+    expect(reports).toEqual([]);
+  });
+
+  it("hands over the report after each check that changes it, and matches heartbeatIdentity", async () => {
+    const { reports, emit, controller } = seen();
+    emit({ kind: "not-available" });
+    emit({ kind: "available", version: "0.5.0" });
+    emit({ kind: "error" });
+    expect(reports.map((report) => report.outcome)).toEqual(["up_to_date", "update_available", "failed"]);
+    expect(reports.at(-1)).toEqual(controller.heartbeatIdentity().updateStatus);
+  });
+
+  it("does not hand over the same report twice", () => {
+    const { reports, emit } = seen();
+    emit({ kind: "not-available" });
+    emit({ kind: "not-available" });
+    emit({ kind: "checking" });
+    expect(reports).toHaveLength(1);
+  });
+
+  it("hands over a failed check that rejects, with only the fixed label", async () => {
+    const reports: UpdateStatusReport[] = [];
+    const { controller } = setup({
+      now: () => new Date(AT),
+      onStatus: (status) => reports.push(status),
+      check: async () => {
+        throw new Error("ENOTFOUND https://github.com/x /Users/volunteer/app-update.yml");
+      },
+    });
+    await controller.checkNow();
+    expect(reports).toEqual([{ channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "failed", error: "Update check failed" }]);
+  });
+
+  it("hands over the new channel once the switch's check answers", async () => {
+    const { reports, emit, controller } = seen();
+    emit({ kind: "not-available" });
+    await controller.setChannel("preview");
+    expect(reports).toHaveLength(1);
+    emit({ kind: "not-available" });
+    expect(reports.map((report) => report.channel)).toEqual(["stable", "preview"]);
   });
 });

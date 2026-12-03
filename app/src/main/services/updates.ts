@@ -90,6 +90,8 @@ export function createUpdateController(deps: {
   onState?: (state: UpdateState) => void;
   /** Called with the time (ISO) of each check that got an answer from the feed. */
   onChecked?: (checkedAt: string) => void;
+  /** Called with the report for the relay heartbeat each time it changes. Not called while there is none. */
+  onStatus?: (status: UpdateStatusReport) => void;
   timers?: Timers;
   now?: () => Date;
 }): UpdateController {
@@ -144,7 +146,7 @@ export function createUpdateController(deps: {
     adapter.quitAndInstall();
   };
 
-  const handle = (event: UpdaterEvent) => {
+  const apply = (event: UpdaterEvent) => {
     if (event.kind === "available" || event.kind === "not-available" || event.kind === "downloaded") answered();
     if (event.kind === "available" || event.kind === "downloaded") recordCheck("update_available", event.version);
     else if (event.kind === "not-available") recordCheck("up_to_date");
@@ -167,6 +169,17 @@ export function createUpdateController(deps: {
         return _exhaustive;
       }
     }
+  };
+
+  let published: string | null = null;
+  const handle = (event: UpdaterEvent) => {
+    apply(event);
+    const status = updateStatus();
+    if (!status) return;
+    const key = JSON.stringify(status);
+    if (key === published) return;
+    published = key;
+    deps.onStatus?.(status);
   };
 
   const checkNow = async () => {

@@ -71,8 +71,9 @@ The update controller (`app/src/main/services/updates.ts`) also records how the 
 available (with its version), up to date, or failed. `heartbeatIdentity()` turns that into the relay heartbeat's
 optional `updateStatus` (channel, `ota`, check time, outcome, version). A failed check reports the fixed label
 `Update check failed`, never the updater's own message, which can hold a URL or a file path. Before the first
-check finishes there is no `updateStatus`. The report reaches the cloud only through the relay child, so it needs
-a vendored relay whose embedded entry accepts it from the app. See
+check finishes there is no `updateStatus`. The app hands each change to the relay supervisor, which sends it to the
+relay child in the `start` options and as `{type:"updateStatus", status}` messages. The child adds the latest one to
+every heartbeat. See
 [verification/rsvp-1303-update-status.md](verification/rsvp-1303-update-status.md).
 
 ### Packaging
