@@ -5,6 +5,7 @@
  */
 
 import type { EmbeddedRelayOptions } from "./index";
+import type { UpdateStatusReport } from "./protocol";
 import type { RelayErrorCode, RelayEvent } from "./status";
 
 /** `start` options as they cross the process boundary: data only, no callbacks. */
@@ -16,9 +17,12 @@ export type EmbeddedStartOptions = Omit<
   | "fetch"
   | "transportOverride"
   | "now"
+  | "updateStatus"
 > & {
   /** Initial value. Update it later with `printerAttached` messages. */
   printerAttached?: boolean;
+  /** Initial value. Replace or clear it later with `updateStatus` messages. */
+  updateStatus?: UpdateStatusReport;
 };
 
 export type ParentMessage =
@@ -27,7 +31,9 @@ export type ParentMessage =
   | { type: "resume" }
   | { type: "stop" }
   | { type: "testPrint"; printerId: string }
-  | { type: "printerAttached"; attached: boolean };
+  | { type: "printerAttached"; attached: boolean }
+  /** `status: null` clears it. The cloud validates the members; the relay forwards the object as given. */
+  | { type: "updateStatus"; status: UpdateStatusReport | null };
 
 export type ChildMessage =
   | { type: "event"; event: RelayEvent }
@@ -46,6 +52,10 @@ export type ChildMessage =
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+/** A JSON object, not an array. */
+export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) && !Array.isArray(value);
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
@@ -79,6 +89,10 @@ export function parseParentMessage(raw: unknown): ParentMessage | null {
     case "printerAttached":
       return typeof raw.attached === "boolean"
         ? { type: "printerAttached", attached: raw.attached }
+        : null;
+    case "updateStatus":
+      return raw.status === null || isPlainObject(raw.status)
+        ? { type: "updateStatus", status: raw.status as UpdateStatusReport | null }
         : null;
     default:
       return null;
