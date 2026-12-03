@@ -4,6 +4,7 @@
  *
  *   parent -> child  {type:"start", options} | pause | resume | stop
  *                    | {type:"testPrint", printerId} | {type:"printerAttached", attached}
+ *                    | {type:"updateStatus", status: UpdateStatusReport | null}
  *   child -> parent  {type:"event", event} | {type:"testPrintResult", ...}
  *                    | {type:"error", code} | {type:"stopped"}
  *
@@ -16,11 +17,13 @@
 
 import { consoleLogger } from "./createRelay";
 import {
+  isPlainObject,
   parseParentMessage,
   type ChildMessage,
   type ParentMessage,
 } from "./embeddedProtocol";
 import { createEmbeddedRelay, type EmbeddedRelay } from "./index";
+import type { UpdateStatusReport } from "./protocol";
 import { SpoolLockedError } from "./spool";
 
 type ParentPort = {
@@ -55,6 +58,7 @@ if (!parentPort && !process.send) {
 
 let relay: EmbeddedRelay | null = null;
 let printerAttached = false;
+let updateStatus: UpdateStatusReport | undefined;
 let finished = false;
 let queue: Promise<void> = Promise.resolve();
 
@@ -73,12 +77,14 @@ async function handle(message: ParentMessage) {
   switch (message.type) {
     case "start": {
       if (relay) return;
-      const { printerAttached: initial, ...options } = message.options;
+      const { printerAttached: initial, updateStatus: initialStatus, ...options } = message.options;
       printerAttached = initial ?? false;
+      updateStatus = isPlainObject(initialStatus) ? initialStatus : undefined;
       try {
         relay = createEmbeddedRelay({
           ...options,
           printerAttached: () => printerAttached,
+          updateStatus: () => updateStatus,
           logger: consoleLogger,
           onEvent: (event) => post({ type: "event", event }),
         });
@@ -108,6 +114,9 @@ async function handle(message: ParentMessage) {
       return shutdown(0);
     case "printerAttached":
       printerAttached = message.attached;
+      return;
+    case "updateStatus":
+      updateStatus = message.status ?? undefined;
       return;
     case "testPrint": {
       // Not queued: a slow cloud must not hold up pause or stop.

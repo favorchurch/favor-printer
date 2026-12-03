@@ -67,6 +67,15 @@ network, camera, microphone, `disable-library-validation` or dyld entitlements.
 downloaded update installs when the app quits with no job in flight. See [RELEASING.md](RELEASING.md)
 for channels and why rollbacks are fix-forward releases.
 
+The update controller (`app/src/main/services/updates.ts`) also records how the last check ended: an update
+available (with its version), up to date, or failed. `heartbeatIdentity()` turns that into the relay heartbeat's
+optional `updateStatus` (channel, `ota`, check time, outcome, version). A failed check reports the fixed label
+`Update check failed`, never the updater's own message, which can hold a URL or a file path. Before the first
+check finishes there is no `updateStatus`. The app hands each change to the relay supervisor, which sends it to the
+relay child in the `start` options and as `{type:"updateStatus", status}` messages. The child adds the latest one to
+every heartbeat. See
+[verification/rsvp-1303-update-status.md](verification/rsvp-1303-update-status.md).
+
 ### Packaging
 
 `pnpm build` bundles main, preload, relay, renderer and `electron-updater` into `dist/`, so the package
@@ -89,8 +98,8 @@ Intended layout, to be checked against `app/src/main`:
 
 - **What leaves the Mac.** The app talks to the Favor RSVP API (HTTPS only; plain HTTP is accepted solely
   for `localhost` during development, because the bearer token travels in every request) and to
-  GitHub Releases for updates. It sends job outcomes, a heartbeat and printer identity (model and USB
-  serial). Do not add analytics or any other outbound traffic without updating this section.
+  GitHub Releases for updates. It sends job outcomes, a heartbeat (which carries the app and macOS versions and the last
+  update check's channel, outcome and version) and printer identity (model and USB serial). Do not add analytics or any other outbound traffic without updating this section.
 - **What stays on the Mac.** Label contents (ZPL and the label data, which include attendee names)
   exist only in the `claimed` spool stage. After that stage the payload is stripped, so a lost laptop
   does not hold a history of name tags. Only ids, the claim token and outcomes remain until they are

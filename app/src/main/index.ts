@@ -179,6 +179,7 @@ async function runApp(): Promise<void> {
     channel: prefs.get().channel,
     onState: (state) => controller.setUpdateState(state),
     onChecked: (checkedAt) => controller.setUpdateCheckedAt(checkedAt),
+    onStatus: (status) => controller.setUpdateStatus(status),
   });
 
   const run = createCommandRunner();

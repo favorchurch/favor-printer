@@ -13,6 +13,7 @@
  */
 
 import type { EmbeddedStartOptions } from "../../../../vendor/relay/embeddedProtocol";
+import type { UpdateStatusReport } from "../../../../vendor/relay/protocol";
 import type { TestPrintResult } from "../../../../vendor/relay/index";
 import type { RelayErrorCode, RelayState, RelayStatus, CloudState } from "../../../../vendor/relay/status";
 import { systemTimers, type Timers } from "../services";
@@ -89,6 +90,8 @@ export type RelaySupervisor = {
   testPrint(printerId: string): Promise<TestPrintReply>;
   /** Forwarded to the child as `{type:"printerAttached", attached}` and kept for the next start. */
   setPrinterAttached(attached: boolean): void;
+  /** Forwarded to the child as `{type:"updateStatus", status}` and sent with the next start, so a restarted relay keeps reporting it. */
+  setUpdateStatus(status: UpdateStatusReport): void;
   state(): SupervisorState;
   /** The child's last status said a send is writing. */
   jobInFlight(): boolean;
@@ -247,6 +250,7 @@ export function createRelaySupervisor(deps: {
   let wanted = false;
   let paused = deps.initial?.paused ?? false;
   let printerAttached = deps.initial?.printerAttached ?? false;
+  let updateStatus: UpdateStatusReport | undefined;
   let attempt = 0;
   let startedAt = 0;
   let restartTimer: unknown = null;
@@ -391,7 +395,7 @@ export function createRelaySupervisor(deps: {
       pipeOutput(spawned.stdout, "info");
       pipeOutput(spawned.stderr, "warn");
       set({ phase: "starting", blockedReason: null, lastErrorCode: null, relay: null });
-      post({ type: "start", options: { ...resolution.options, printerAttached } });
+      post({ type: "start", options: { ...resolution.options, printerAttached, ...(updateStatus ? { updateStatus } : {}) } });
       if (paused) post({ type: "pause" });
     })().finally(() => {
       launching = null;
@@ -485,6 +489,10 @@ export function createRelaySupervisor(deps: {
     setPrinterAttached(attached) {
       printerAttached = attached;
       post({ type: "printerAttached", attached });
+    },
+    setUpdateStatus(status) {
+      updateStatus = status;
+      post({ type: "updateStatus", status });
     },
 
     state: () => state,

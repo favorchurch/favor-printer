@@ -3,18 +3,18 @@
   "source": {
     "repository": "favorchurch/rsvp.favor.church",
     "path": "relay",
-    "commit": "51bc4cb59b6e30708e86de323505755700a1c86f"
+    "commit": "d15479059c94d09adf789953fe882a846679d45e"
   },
   "entryPoints": [
     "embedded.ts",
     "index.ts"
   ],
-  "treeSha256": "135e545ee4c52e05005a546b6361b7a93bda6363628ee835d132f0a1718f19c7",
+  "treeSha256": "e13431b9ea210aadee0c55ce2c73821d8fbd28c32d0b41095c55f08a4bc98fa4",
   "files": [
     {
       "path": "apiClient.ts",
-      "sha256": "fa3b1f53e17dd6069b858b28dfbc41ffd837ca5052723e1d6c045f5b3fcaf0f9",
-      "bytes": 6475
+      "sha256": "d6eb0818c83cf9bdf07d47947d1dd6ec49127c656a9f5fd6f7077b8016f3edcf",
+      "bytes": 6887
     },
     {
       "path": "config.ts",
@@ -33,18 +33,18 @@
     },
     {
       "path": "embedded.ts",
-      "sha256": "c95874a3146abc3336f9bf6cf8d044fd3edb9225d802fc88699f27742a1d2883",
-      "bytes": 4651
+      "sha256": "710498ba9d63574573ad435c267236c325c2abab665c6a23078be14b9fbfa036",
+      "bytes": 5094
     },
     {
       "path": "embeddedProtocol.ts",
-      "sha256": "af98e0dfb104e50d78525e969a6527cd05ee72bc118463a00d230545572c5dc9",
-      "bytes": 3014
+      "sha256": "9bd5275a02e3b956ab0759c4fde4be6858ae155da4229485c1ca33dfb1c7a9ad",
+      "bytes": 3727
     },
     {
       "path": "index.ts",
-      "sha256": "1644b1257b1f1b510284c8507315d7d0ca8ad954f7d5a7ad9bb6783a19f4dff6",
-      "bytes": 10818
+      "sha256": "1f27e90ef76d28a029ebc887def5e0a402d311621d82b5831cd4340e74c0670d",
+      "bytes": 11141
     },
     {
       "path": "printer.ts",
@@ -53,13 +53,13 @@
     },
     {
       "path": "protocol.ts",
-      "sha256": "6eddb7679bcc4b3bdff85f8195bfcc1d7cd97a90d524b5f28270057913143d28",
-      "bytes": 5988
+      "sha256": "c906c9a67c1f36e35ae832186de03e76e24dbced8f06336bacf249e9d02e2650",
+      "bytes": 6825
     },
     {
       "path": "relay.ts",
-      "sha256": "7ff3199182588bd0a253be895480e40d22b598424b8e084b695b2a175f91a5cd",
-      "bytes": 33070
+      "sha256": "e1d0d3675b59c5d47923481f3629a118ad70923b62f0d9fe8d582250b1e5e57c",
+      "bytes": 34287
     },
     {
       "path": "spool.ts",

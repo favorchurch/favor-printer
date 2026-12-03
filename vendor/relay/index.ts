@@ -16,6 +16,7 @@ import {
   RelayNetworkError,
 } from "./apiClient";
 import { secureApiUrl } from "./config";
+import type { UpdateStatusReport } from "./protocol";
 import { RELAY_VERSION } from "./createRelay";
 import { createCupsTransport, validateCupsQueue } from "./cups";
 import { createTcpTransport, type PrinterTransport } from "./printer";
@@ -47,6 +48,8 @@ export type EmbeddedRelayOptions = {
   osVersion: string;
   /** Whether the USB printer is plugged in right now. Sent with every heartbeat. */
   printerAttached: () => boolean;
+  /** The host's latest update check, read on every heartbeat. Absent or undefined: the beat carries none. */
+  updateStatus?: () => UpdateStatusReport | undefined;
   /** How often the printer list is re-read from the cloud. Default 60s. */
   configRefreshMs?: number;
   pollMs?: number;
@@ -182,6 +185,7 @@ export function createEmbeddedRelay(options: EmbeddedRelayOptions): EmbeddedRela
     printerIds: () => printerIds,
     heartbeatIdentity: () => {
       let attached = false;
+      const updateStatus = options.updateStatus?.();
       try {
         attached = options.printerAttached();
       } catch {
@@ -191,6 +195,7 @@ export function createEmbeddedRelay(options: EmbeddedRelayOptions): EmbeddedRela
         appVersion: options.appVersion,
         osVersion: options.osVersion,
         printerAttached: attached,
+        ...(updateStatus ? { updateStatus } : {}),
       };
     },
     signal: (signal) => {

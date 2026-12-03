@@ -25,7 +25,7 @@ import {
   RelayPrinterHandedOverError,
   type RelayApiClient,
 } from "./apiClient";
-import type { PrinterTarget, ReportOutcome, RelayTrace } from "./protocol";
+import type { PrinterTarget, ReportOutcome, RelayTrace, UpdateStatusReport } from "./protocol";
 import type { PrinterTransport, ProbeResult } from "./printer";
 import {
   stripPayload,
@@ -66,6 +66,8 @@ export type HeartbeatIdentity = {
   appVersion?: string;
   osVersion?: string;
   printerAttached?: boolean;
+  /** The host's last update check. Left out of the beat while the host has none to report. */
+  updateStatus?: UpdateStatusReport;
 };
 
 export type RelayOptions = {
@@ -86,6 +88,8 @@ export type RelayOptions = {
   maxSpool?: number;
   claimLimit?: number;
   pollMs?: number;
+  /** Keep `pollMs` for every sleep instead of the cloud's poll hint (default: honour the hint). For a relay that runs with its own short test interval. */
+  ignorePollHint?: boolean;
   heartbeatMs?: number;
   /** Wait after the cloud rejects the credentials, so a revoked relay does not hammer it. */
   authBackoffMs?: number;
@@ -94,6 +98,16 @@ export type RelayOptions = {
   /** Monotonic elapsed milliseconds for heartbeat cadence; never the host wall clock. */
   monotonicNow?: () => number;
 };
+
+/** Bounds on the cloud's poll hint, so a bad value can neither spin the loop nor stall it. */
+const POLL_HINT_MIN_MS = 1_000;
+const POLL_HINT_MAX_MS = 10_000;
+
+/** The hint as a clamped interval, or null when the cloud sent none (an older cloud) or something else. */
+export function clampPollHint(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(Math.max(Math.round(value), POLL_HINT_MIN_MS), POLL_HINT_MAX_MS);
+}
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -138,6 +152,8 @@ export class Relay {
   private readonly claimedAt = new Map<string, number>();
   /** The last claim filled its batch, so the next cycle claims at once. Cleared at the start of every cycle. */
   private repollNow = false;
+  /** The cloud's poll hint (`X-Relay-Poll-After-Ms`, surfaced by the API client as `pollAfterMs`) from the latest claim, clamped. Used for one sleep, then cleared. */
+  private pollHintMs: number | null = null;
 
   constructor(private readonly options: RelayOptions) {
     this.maxSpool = options.maxSpool ?? 20;
@@ -185,6 +201,7 @@ export class Relay {
 
   private async runLoop() {
     while (!this.stopped) {
+      this.pollHintMs = null;
       try {
         await this.tick();
       } catch (error) {
@@ -199,8 +216,9 @@ export class Relay {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(
           resolve,
-          this.authBlocked ? this.authBackoffMs : this.pollMs,
+          this.authBlocked ? this.authBackoffMs : (this.pollHintMs ?? this.pollMs),
         );
+        this.pollHintMs = null;
         this.wake = () => {
           clearTimeout(timer);
           resolve();
@@ -467,6 +485,7 @@ export class Relay {
       throw error;
     }
     const { jobs, rejectedPrinterIds } = answer;
+    this.pollHintMs = this.options.ignorePollHint ? null : clampPollHint(answer.pollAfterMs);
     const receivedAt = this.monotonicNow();
     if (answer.handedOverPrinterIds?.length) this.markHandedOver(answer.handedOverPrinterIds);
     if (rejectedPrinterIds.length > 0) {
