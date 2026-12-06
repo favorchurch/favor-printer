@@ -165,8 +165,10 @@ Publishing is manual and needs an explicit OK from the person who owns the relea
 2. Download a DMG from the draft and install it on a Mac that has never run Favor Printer. It must
    open without a Gatekeeper warning and reach the setup window. Do the same update-from-previous check
    when an earlier version is installed somewhere.
-3. Get the explicit OK.
-4. Publish the draft. The pre-release flag is already right, so do not toggle it. Check that the draft
+3. Write the release notes on the draft from [`docs/CHANGELOG.md`](CHANGELOG.md). Move its Unreleased entries under a
+   heading for this version there, then paste them into the draft's notes. The workflow creates the draft with placeholder notes.
+4. Get the explicit OK.
+5. Publish the draft. The pre-release flag is already right, so do not toggle it. Check that the draft
    shows **Pre-release** for a `-beta.N` tag and does not for a stable tag, then click **Publish
    release** (leave **Set as a pre-release** exactly as it is), or:
 
@@ -178,7 +180,7 @@ Publishing is manual and needs an explicit OK from the person who owns the relea
    Never add `--prerelease` or `--prerelease=false` here. Publishing a beta without its flag would
    push it to stable-channel clients.
 
-5. Watch for the first volunteers to update. If something is wrong, go to [Rollback](#rollback).
+6. Watch for the first volunteers to update. If something is wrong, go to [Rollback](#rollback).
 
 ## Local signing and notarization
 

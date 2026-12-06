@@ -94,9 +94,9 @@ export type ControllerDeps = {
     /** "Did a label come out?" for a test print started from the menu. */
     askLabelCameOut(): Promise<boolean>;
     openPrinterSettings(): Promise<void>;
-    /** "Set up printer" from the menu: calibration moves the media, so ask first. */
-    confirmPrinterSetup(): Promise<boolean>;
-    showPrinterSetupResult(result: PrinterSetupResult): void;
+    /** "Set up printer" from the menu: calibration moves the media, so ask first. `cutLabels` is the mode that will be set. */
+    confirmPrinterSetup(cutLabels: boolean): Promise<boolean>;
+    showPrinterSetupResult(result: PrinterSetupResult, cutLabels: boolean): void;
   };
   /** `keepApproval`: a launch-time re-register that must not override Windows' Startup apps on/off state. */
   applyOpenAtLogin(enabled: boolean, options?: { keepApproval: boolean }): void;
@@ -121,6 +121,7 @@ export type AppController = {
   configurePrinter(): Promise<PrinterSetupResult>;
   setPaused(paused: boolean): Promise<void>;
   setOpenAtLogin(enabled: boolean): Promise<void>;
+  setCutLabels(enabled: boolean): Promise<void>;
   setChannel(channel: UpdateChannel): Promise<void>;
   migrateLegacyRelay(): Promise<MigrateLegacyResult>;
   renameLaptop(label: string): Promise<RenameResult>;
@@ -361,6 +362,7 @@ export function createAppController(deps: ControllerDeps): AppController {
       campusId: enrolled ? current.campusId : null,
       paused,
       openAtLogin: current.openAtLogin ?? true,
+      cutLabels: current.cutLabels,
       channel: current.channel,
       update,
       updateCheckedAt,
@@ -578,6 +580,37 @@ export function createAppController(deps: ControllerDeps): AppController {
     testPrintConfirmed,
   });
 
+  // Runs one setup with the mode the caller picked, so the result can name the mode that was sent.
+  async function setUpPrinter(cutLabels: boolean): Promise<PrinterSetupResult> {
+    // Claimed before any await, so a second call sees it and spawns nothing.
+    if (settingUp) return { ok: false, reason: "busy" };
+    // Only a ready queue bound to the attached printer from a scan that listed cleanly. A disabled
+    // queue, a failed listing (liveQueue is then stale) or no printer all mean there is nothing to send to.
+    // On Windows the queue must also pass the relay's paired-serial check, so setup never reaches another Zebra.
+    const queue = scan.kind === "found" && scan.queue === "ready" && !scanFailed && (!isWindows || queueForRelay() === liveQueue) ? liveQueue : null;
+    if (!queue) return report(await deps.printerSetup.run(null, cutLabels));
+    settingUp = true;
+    resumeAfterSetup ||= ["starting", "running", "restarting"].includes(supervisorState.phase);
+    let deferred = false;
+    try {
+      // The relay prints to this same queue, and a label job between the three setup jobs would
+      // land mid-sequence. Stop it first and wait until it has really exited.
+      const stopped = await supervisor.stop();
+      if (stopped === "abandoned" || supervisor.jobInFlight()) {
+        // A label is still being written and the relay is left to finish. Nothing was sent.
+        // The relay comes back once that child has exited, not before.
+        deferred = true;
+        void supervisor.settled().then(resumeRelay);
+        return report({ ok: false, reason: "busy" });
+      }
+      await supervisor.settled();
+      return report(await deps.printerSetup.run(queue, cutLabels));
+    } finally {
+      settingUp = false;
+      if (!deferred && resumeAfterSetup) await resumeRelay();
+    }
+  }
+
   const controller: AppController = {
     async initialize() {
       const loaded = await prefs.load();   if (loaded.openAtLogin === null) {
@@ -757,38 +790,14 @@ export function createAppController(deps: ControllerDeps): AppController {
     },
 
     async configurePrinter() {
-      // Claimed before any await, so a second call sees it and spawns nothing.
-      if (settingUp) return { ok: false, reason: "busy" };
-      // Only a ready queue bound to the attached printer from a scan that listed cleanly. A disabled
-      // queue, a failed listing (liveQueue is then stale) or no printer all mean there is nothing to send to.
-      // On Windows the queue must also pass the relay's paired-serial check, so setup never reaches another Zebra.
-      const queue = scan.kind === "found" && scan.queue === "ready" && !scanFailed && (!isWindows || queueForRelay() === liveQueue) ? liveQueue : null;
-      if (!queue) return report(await deps.printerSetup.run(null));
-      settingUp = true;
-      resumeAfterSetup ||= ["starting", "running", "restarting"].includes(supervisorState.phase);
-      let deferred = false;
-      try {
-        // The relay prints to this same queue, and a label job between the three setup jobs would
-        // land mid-sequence. Stop it first and wait until it has really exited.
-        const stopped = await supervisor.stop();
-        if (stopped === "abandoned" || supervisor.jobInFlight()) {
-          // A label is still being written and the relay is left to finish. Nothing was sent.
-          // The relay comes back once that child has exited, not before.
-          deferred = true;
-          void supervisor.settled().then(resumeRelay);
-          return report({ ok: false, reason: "busy" });
-        }
-        await supervisor.settled();
-        return report(await deps.printerSetup.run(queue));
-      } finally {
-        settingUp = false;
-        if (!deferred && resumeAfterSetup) await resumeRelay();
-      }
+      // The window's confirm step sends the mode the setting has when the volunteer confirms.
+      return setUpPrinter(prefs.get().cutLabels);
     },
 
     async setupPrinterFromMenu() {
-      if (!(await deps.ui.confirmPrinterSetup())) return;
-      deps.ui.showPrinterSetupResult(await controller.configurePrinter());
+      const cutLabels = prefs.get().cutLabels;
+      if (!(await deps.ui.confirmPrinterSetup(cutLabels))) return;
+      deps.ui.showPrinterSetupResult(await setUpPrinter(cutLabels), cutLabels);
     },
 
     async testPrintFromMenu() {
@@ -811,6 +820,15 @@ export function createAppController(deps: ControllerDeps): AppController {
       await prefs.update({ openAtLogin: enabled });
       deps.applyOpenAtLogin(enabled);
       emit();
+    },
+
+    async setCutLabels(enabled) {
+      // Memory changes even when the save fails, so the snapshot goes out either way: the window shows what setup will send.
+      try {
+        await prefs.update({ cutLabels: enabled });
+      } finally {
+        emit();
+      }
     },
 
     async setChannel(channel) {

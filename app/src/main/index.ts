@@ -62,6 +62,7 @@ import { trayIconPng } from "./shell/trayIcons";
 import { createUpdaterAdapter, type AutoUpdaterLike } from "./shell/updaterAdapter";
 import { createSetupWindowManager, type WindowLike, type WindowOptions } from "./shell/windows";
 
+const printerModeName = (cutLabels: boolean) => (cutLabels ? "cutter mode" : "tear-off mode");
 const PRINTER_SETTINGS_URL = process.platform === "win32" ? "ms-settings:printers" : "x-apple.systempreferences:com.apple.Print-Scan-Settings.extension";
 
 const osVersion = () => `${process.platform === "win32" ? "Windows" : "macOS"} ${process.getSystemVersion()}`;
@@ -241,22 +242,22 @@ async function runApp(): Promise<void> {
         });
         return response === 0;
       },
-      confirmPrinterSetup: async () => {
+      confirmPrinterSetup: async (cutLabels) => {
         const { response } = await dialog.showMessageBox({
           type: "question",
           message: "Set up printer?",
-          detail: "For Zebra printers with a cutter. The printer feeds a few blank labels while it calibrates.",
+          detail: `Sets ${printerModeName(cutLabels)}. The printer feeds a few blank labels while it calibrates.`,
           buttons: ["Set up printer", "Cancel"],
           defaultId: 0,
           cancelId: 1,
         });
         return response === 0;
       },
-      showPrinterSetupResult: (result) => {
+      showPrinterSetupResult: (result, cutLabels) => {
         void dialog.showMessageBox({
           type: result.ok ? "info" : "warning",
           message: result.ok ? "Printer set up" : "Printer setup did not finish",
-          detail: result.ok ? "The mode is set, the printer is calibrated and the settings are saved." : printerSetupFailureCopy(result),
+          detail: result.ok ? `The printer is in ${printerModeName(cutLabels)}. It is calibrated and the settings are saved.` : printerSetupFailureCopy(result),
         });
       },
       openPrinterSettings: () => shell.openExternal(PRINTER_SETTINGS_URL),

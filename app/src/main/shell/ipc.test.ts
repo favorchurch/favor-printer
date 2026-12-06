@@ -34,6 +34,7 @@ function setup(trusted = true) {
     configurePrinter: vi.fn(async () => ({ ok: true }) as const),
     setPaused: vi.fn(async () => undefined),
     setOpenAtLogin: vi.fn(async () => undefined),
+    setCutLabels: vi.fn(async () => undefined),
     setChannel: vi.fn(async () => undefined),
     migrateLegacyRelay: vi.fn(async () => ({ ok: true }) as const),
     renameLaptop: vi.fn(async () => ({ ok: true }) as const),
@@ -101,6 +102,7 @@ describe("payload validation", () => {
   it.each([
     [IPC_CHANNELS.setPaused, "setPaused"],
     [IPC_CHANNELS.setOpenAtLogin, "setOpenAtLogin"],
+    [IPC_CHANNELS.setCutLabels, "setCutLabels"],
     [IPC_CHANNELS.confirmTestPrint, "confirmTestPrint"],
   ] as const)("%s needs exactly one boolean", async (channel, method) => {
     const { invoke, api } = setup();

@@ -116,6 +116,7 @@ async function surface(ctx: Context, extraIpc: unknown[] = []): Promise<Surface>
     [IPC_CHANNELS.confirmTestPrint, true],
     [IPC_CHANNELS.setPaused, false],
     [IPC_CHANNELS.setOpenAtLogin, true],
+    [IPC_CHANNELS.setCutLabels, true],
     [IPC_CHANNELS.setChannel, "stable"],
     [IPC_CHANNELS.migrateLegacyRelay],
     [IPC_CHANNELS.advance],

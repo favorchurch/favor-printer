@@ -31,6 +31,7 @@ export function createApi(ipc: IpcRendererLike): FavorPrinterApi {
     configurePrinter: () => call(IPC_CHANNELS.configurePrinter),
     setPaused: (paused) => call(IPC_CHANNELS.setPaused, paused),
     setOpenAtLogin: (enabled) => call(IPC_CHANNELS.setOpenAtLogin, enabled),
+    setCutLabels: (enabled) => call(IPC_CHANNELS.setCutLabels, enabled),
     setChannel: (channel) => call(IPC_CHANNELS.setChannel, channel),
     migrateLegacyRelay: () => call(IPC_CHANNELS.migrateLegacyRelay),
     renameLaptop: (label) => call(IPC_CHANNELS.renameLaptop, label),

@@ -37,6 +37,7 @@ const base: AppSnapshot = {
   campusId: null,
   paused: false,
   openAtLogin: true,
+  cutLabels: false,
   channel: "stable",
   update: { kind: "idle" },
   updateCheckedAt: null,
@@ -312,6 +313,9 @@ export function createMockApi(start: AppSnapshot, options: { failMigration?: boo
     configurePrinter: async () => ({ ok: true }),
     setPaused: async () => undefined,
     setOpenAtLogin: async () => undefined,
+    setCutLabels: async (enabled) => {
+      set({ cutLabels: enabled });
+    },
     setChannel: async () => undefined,
     renameLaptop: async (label) => {
       set({ label });

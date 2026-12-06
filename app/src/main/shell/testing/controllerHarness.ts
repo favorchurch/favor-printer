@@ -40,12 +40,13 @@ export function foundPrinter(queue: QueueState = "ready", queueName = "Favor_S1"
 
 export const CREDENTIALS: StoredCredentials = { relayId: "relay-1", token: "tok-secret-value" };
 
-export function memoryPrefsFs(initial?: Partial<Prefs>) {
+export function memoryPrefsFs(initial?: Partial<Prefs>, options: { failWrites?: boolean } = {}) {
   let content: string | null = initial ? JSON.stringify(initial) : null;
   return {
     fs: {
       read: async () => content,
       write: async (_file: string, data: string) => {
+        if (options.failWrites) throw new Error("disk full");
         content = data;
       },
     },
@@ -57,6 +58,8 @@ export type HarnessOptions = {
   platform?: NodeJS.Platform;
   windowsScriptPath?: string;
   prefs?: Partial<Prefs>;
+  /** Every save of the prefs file fails, as on a full or read-only disk. */
+  failPrefsWrites?: boolean;
   credentials?: StoredCredentials | null;
   scan?: ScanOutcome;
   legacyLoaded?: boolean;
@@ -76,7 +79,7 @@ export type HarnessOptions = {
 };
 
 export function createControllerHarness(options: HarnessOptions = {}) {
-  const prefsFs = memoryPrefsFs(options.prefs);
+  const prefsFs = memoryPrefsFs(options.prefs, { failWrites: options.failPrefsWrites });
   const prefs = createPrefsStore({ file: "/prefs.json", fs: prefsFs.fs });
   let credentials = options.credentials ?? null;
   const secrets = {
@@ -127,7 +130,7 @@ export function createControllerHarness(options: HarnessOptions = {}) {
     setUp: vi.fn(options.setUp ?? (async () => ({ ok: true, queue: "Favor_S1" }) as SetUpOutcome)),
   };
 
-  const printerSetup = { run: vi.fn(async (_queue: string | null): Promise<PrinterSetupResult> => ({ ok: true })) };
+  const printerSetup = { run: vi.fn(async (_queue: string | null, _cutLabels: boolean): Promise<PrinterSetupResult> => ({ ok: true })) };
 
   const enroll = vi.fn(
     options.enroll ?? (async () => ({ ok: true, credentials: { ...CREDENTIALS, label: "Front desk", printer: { name: "Lobby Zebra", campusId: 7 } } }) as EnrollOutcome),
