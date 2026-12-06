@@ -471,7 +471,10 @@ export function createAppController(deps: ControllerDeps): AppController {
       await prefs.update({ label: outcome.label, printerName }).catch(() => undefined);
     }
     emit();
-    await applyCutMode(printer?.cutLabels);
+    // On Windows the cut setting belongs to the printer whose serial this laptop verified. With no listed printer carrying that serial, nothing is applied.
+    const paired = prefs.get().pairedUsbSerial;
+    const cutPrinter = isWindows ? outcome.printers.find((item) => paired !== null && item.usbSerial === paired) : printer;
+    await applyCutMode(cutPrinter?.cutLabels);
   }
 
   /**

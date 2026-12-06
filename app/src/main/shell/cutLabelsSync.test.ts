@@ -77,7 +77,9 @@ async function finishStop(h: ControllerHarness) {
  * each raw job. `cut` is what the next config read says. `failNext` makes the next jobs fail, and `refuse`
  * makes every job whose payload it names fail.
  */
-async function rig(platform: Platform, options: { cut?: boolean; prefs?: Partial<Prefs>; scan?: ScanOutcome } = {}) {
+type CloudPrinterInput = { id: string; name: string; usbSerial?: string; cutLabels?: boolean };
+
+async function rig(platform: Platform, options: { cut?: boolean; prefs?: Partial<Prefs>; scan?: ScanOutcome; printers?: CloudPrinterInput[] } = {}) {
   const sent: { file: string; args: readonly string[]; payload: string | undefined }[] = [];
   let failures = 0;
   let refuse: (payload: string | undefined) => boolean = () => false;
@@ -99,7 +101,7 @@ async function rig(platform: Platform, options: { cut?: boolean; prefs?: Partial
     readCloudNames: async (): Promise<CloudNamesOutcome> => ({
       ok: true,
       label: "Front desk",
-      printers: [{ id: "printer-1", name: "Lobby Zebra", cutLabels: cloud.cut }],
+      printers: options.printers ?? [{ id: "printer-1", name: "Lobby Zebra", usbSerial: DEVICE.usbSerial ?? undefined, cutLabels: cloud.cut }],
     }),
   });
   await h.controller.initialize();
@@ -284,6 +286,28 @@ describe("Windows, when the scanned Zebra is not the paired one", () => {
   it("sends nothing, because its queue is not the one this laptop verified", async () => {
     const other: ScanOutcome = { scan: { kind: "found", devices: [OTHER_ZEBRA], selectedId: OTHER_ZEBRA.id, queue: "ready" }, queue: QUEUE, listFailed: false };
     const r = await rig(PLATFORMS[1]!, { cut: true, scan: other });
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([]);
+  });
+});
+
+describe("Windows cut setting follows the paired Zebra", () => {
+  const WINDOWS = PLATFORMS[1]!;
+
+  it("applies the setting of the listed printer with the paired serial, not the first one listed", async () => {
+    const r = await rig(WINDOWS, {
+      printers: [
+        { id: "other", name: "Other Zebra", usbSerial: "S2", cutLabels: true },
+        { id: "printer-1", name: "Lobby Zebra", usbSerial: DEVICE.usbSerial ?? undefined, cutLabels: false },
+      ],
+    });
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([TEAR_OFF, SAVE_PAYLOAD]);
+    expect(r.queues()).toEqual([QUEUE, QUEUE]);
+  });
+
+  it("applies nothing when no listed printer carries the paired serial", async () => {
+    const r = await rig(WINDOWS, { printers: [{ id: "printer-1", name: "Lobby Zebra", cutLabels: true }] });
     await r.h.controller.refresh();
     expect(r.payloads()).toEqual([]);
   });
