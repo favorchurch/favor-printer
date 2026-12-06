@@ -2,7 +2,7 @@
 
 Hardware and TestFlight checks for the update status a host reports to the cloud. The cloud contract is in rsvp
 `docs/printing/favor-printer.md` ("Heartbeat update status"), pinned here by `vendor/relay/MANIFEST.json`
-(rsvp commit `d15479059c94d09adf789953fe882a846679d45e`). Offline tests cover the Mac logic
+(rsvp commit `ca05c6b9ac32154d77c05a63c53cbf282828ec1a`). Offline tests cover the Mac logic
 (`app/src/main/services/updates.test.ts`, `app/src/main/shell/privacy.test.ts`). They are not acceptance. Fill in a result
 only for a step you observed. Mark a step NOT RUN when its precondition is not true.
 
@@ -42,7 +42,7 @@ The relay heartbeats every 15 seconds. Wait at least 30 seconds after an event b
 The app's update controller builds the report (`createUpdateController(...).heartbeatIdentity()` in
 `app/src/main/services/updates.ts`) and hands it over each time it changes. The relay runs as a child process, so the
 supervisor passes it on: in the `start` options and, after that, as `{type:"updateStatus", status}` messages. The relay child
-(`vendor/relay/embedded.ts`, from rsvp commit `d15479059c94d09adf789953fe882a846679d45e`) keeps the latest report and adds it
+(`vendor/relay/embedded.ts`, from rsvp commit `ca05c6b9ac32154d77c05a63c53cbf282828ec1a`) keeps the latest report and adds it
 to every heartbeat. Before the first check finishes nothing is passed, and the beat has no `updateStatus`.
 `app/src/main/shell/updateStatusHeartbeat.test.ts` runs the real child and reads the heartbeat bodies a stand-in cloud receives.
 

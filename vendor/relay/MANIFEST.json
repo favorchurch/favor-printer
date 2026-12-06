@@ -3,13 +3,13 @@
   "source": {
     "repository": "favorchurch/rsvp.favor.church",
     "path": "relay",
-    "commit": "d15479059c94d09adf789953fe882a846679d45e"
+    "commit": "ca05c6b9ac32154d77c05a63c53cbf282828ec1a"
   },
   "entryPoints": [
     "embedded.ts",
     "index.ts"
   ],
-  "treeSha256": "e13431b9ea210aadee0c55ce2c73821d8fbd28c32d0b41095c55f08a4bc98fa4",
+  "treeSha256": "9ab07146d2d52b6a93d5bce91d55318c94b0a89948c689e18982743d555b2bc1",
   "files": [
     {
       "path": "apiClient.ts",
@@ -33,13 +33,13 @@
     },
     {
       "path": "embedded.ts",
-      "sha256": "710498ba9d63574573ad435c267236c325c2abab665c6a23078be14b9fbfa036",
-      "bytes": 5094
+      "sha256": "540b51e9bc1804319b3c2094a376dfd80040b8231c33bd3a581cc2e34bf2f04f",
+      "bytes": 5034
     },
     {
       "path": "embeddedProtocol.ts",
-      "sha256": "9bd5275a02e3b956ab0759c4fde4be6858ae155da4229485c1ca33dfb1c7a9ad",
-      "bytes": 3727
+      "sha256": "f92fe6138a41158a68a8c0d69d60b47c66735b9eecd1aca7c23fee73517f930c",
+      "bytes": 5208
     },
     {
       "path": "index.ts",

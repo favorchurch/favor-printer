@@ -17,7 +17,6 @@
 
 import { consoleLogger } from "./createRelay";
 import {
-  isPlainObject,
   parseParentMessage,
   type ChildMessage,
   type ParentMessage,
@@ -79,7 +78,7 @@ async function handle(message: ParentMessage) {
       if (relay) return;
       const { printerAttached: initial, updateStatus: initialStatus, ...options } = message.options;
       printerAttached = initial ?? false;
-      updateStatus = isPlainObject(initialStatus) ? initialStatus : undefined;
+      updateStatus = initialStatus;
       try {
         relay = createEmbeddedRelay({
           ...options,
