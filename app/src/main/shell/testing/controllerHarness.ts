@@ -8,6 +8,7 @@ import {
   createPowerController,
   type EnrollOutcome,
   type PrinterService,
+  type PrinterSetup,
   type RenameCloudOutcome,
   type CloudNamesOutcome,
   type ScanOutcome,
@@ -72,6 +73,8 @@ export type HarnessOptions = {
   /** Answers a rename. The default echoes the name the cloud was sent, as RSVP does. */
   rename?: (request: RelayRenameRequest) => Promise<RenameCloudOutcome>;
   readCloudNames?: () => Promise<CloudNamesOutcome>;
+  /** Replaces the fake printer setup, so a test can run the real senders against a fake runner. The returned `printerSetup` stays the fake. */
+  printerSetup?: PrinterSetup;
   /** Defaults to a folder that does not exist, so no spool is seen. */
   appSupportDir?: string;
   /** A real update policy, so the controller's install-on-quit gate can be observed. Defaults to a stub. */
@@ -130,7 +133,10 @@ export function createControllerHarness(options: HarnessOptions = {}) {
     setUp: vi.fn(options.setUp ?? (async () => ({ ok: true, queue: "Favor_S1" }) as SetUpOutcome)),
   };
 
-  const printerSetup = { run: vi.fn(async (_queue: string | null, _cutLabels: boolean): Promise<PrinterSetupResult> => ({ ok: true })) };
+  const printerSetup = {
+    run: vi.fn(async (_queue: string | null, _cutLabels: boolean): Promise<PrinterSetupResult> => ({ ok: true })),
+    applyMode: vi.fn(async (_queue: string, _cutLabels: boolean): Promise<PrinterSetupResult> => ({ ok: true })),
+  };
 
   const enroll = vi.fn(
     options.enroll ?? (async () => ({ ok: true, credentials: { ...CREDENTIALS, label: "Front desk", printer: { name: "Lobby Zebra", campusId: 7 } } }) as EnrollOutcome),
@@ -187,7 +193,7 @@ export function createControllerHarness(options: HarnessOptions = {}) {
     prefs,
     secrets,
     printers,
-    printerSetup,
+    printerSetup: options.printerSetup ?? printerSetup,
     legacy,
     enroll,
     rename,

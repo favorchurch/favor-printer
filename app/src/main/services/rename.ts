@@ -28,9 +28,18 @@ export type RenameCloudOptions = {
 
 export type RenameCloudDeps = RenameCloudOptions;
 
+/** A printer RSVP binds to this laptop. `cutLabels` is RSVP's cut setting for it: undefined when the answer lacks it (older RSVP) or it is not a boolean. */
+export type CloudPrinter = RelayConfigResponse["printers"][number] & { cutLabels?: boolean };
+
 export type CloudNamesOutcome =
-  | { ok: true; label: RelayConfigResponse["label"]; printers: RelayConfigResponse["printers"] }
+  | { ok: true; label: RelayConfigResponse["label"]; printers: CloudPrinter[] }
   | { ok: false; reason: "revoked" | "unreachable" };
+
+/** Keeps RSVP's cut setting only when it is a boolean. Any other value, or none, maps to undefined: never a default. */
+function readPrinter(printer: RelayConfigResponse["printers"][number]): CloudPrinter {
+  const cutLabels: unknown = "cutLabels" in printer ? printer.cutLabels : undefined;
+  return { ...printer, cutLabels: typeof cutLabels === "boolean" ? cutLabels : undefined };
+}
 
 export async function readCloudNames(deps: RenameCloudDeps): Promise<CloudNamesOutcome> {
   try {
@@ -45,7 +54,7 @@ export async function readCloudNames(deps: RenameCloudDeps): Promise<CloudNamesO
     if (typeof label !== "string" || !Array.isArray(printers) || printers.some((printer) => !printer || typeof printer.id !== "string" || typeof printer.name !== "string")) {
       return { ok: false, reason: "unreachable" };
     }
-    return { ok: true, label, printers };
+    return { ok: true, label, printers: printers.map(readPrinter) };
   } catch (error) {
     return { ok: false, reason: error instanceof RelayAuthError ? "revoked" : "unreachable" };
   }

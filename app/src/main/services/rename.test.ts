@@ -52,6 +52,29 @@ describe("readCloudNames", () => {
   });
 });
 
+describe("RSVP cut setting in the config answer", () => {
+  const printer = { id: "printer-1", name: "Front Zebra", usbSerial: "S1" };
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, undefined],
+    ["yes", undefined],
+    [1, undefined],
+    [null, undefined],
+  ] as const)("reads cutLabels %j as %j, never a default", async (sent, expected) => {
+    const body = { apiVersion: 1, relayId: "relay-1", label: "Lobby desk", printerIds: ["printer-1"], printers: [{ ...printer, cutLabels: sent }] };
+    const outcome = await readCloudNames({ apiUrl: API, credentials: CREDENTIALS, fetch: answer(200, body) });
+    expect(outcome).toMatchObject({ ok: true, printers: [{ id: "printer-1", cutLabels: expected }] });
+  });
+
+  it("maps a printer with no cutLabels key to undefined, so an older RSVP changes nothing", async () => {
+    const outcome = await readCloudNames({ apiUrl: API, credentials: CREDENTIALS, fetch: answer(200, { label: "Desk", printers: [printer] }) });
+    expect(outcome).toMatchObject({ ok: true, printers: [{ id: "printer-1", name: "Front Zebra" }] });
+    expect(outcome.ok && outcome.printers[0]?.cutLabels).toBeUndefined();
+  });
+});
+
 describe("renameInCloud", () => {
   it("posts the laptop label with the relay's credentials", async () => {
     const fetch = answer(200, { apiVersion: 1, relayId: "relay-1", label: "Lobby desk" });

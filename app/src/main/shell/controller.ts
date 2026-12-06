@@ -56,6 +56,8 @@ import { createStartResolver } from "./startGate";
 import type { RelaySupervisor, StartResolution, StopOutcome, SupervisorState } from "./supervisor";
 
 export const SCAN_INTERVAL_MS = 30_000;
+/** How often the cloud config is read again. A cut mode that could not be sent is retried on the next read. */
+export const CONFIG_POLL_MS = 5 * 60_000;
 
 export type SupervisorFactory = (hooks: {
   resolveStart: () => Promise<StartResolution>;
@@ -73,7 +75,7 @@ export type ControllerDeps = {
   prefs: PrefsStore;
   secrets: SecretStore;
   printers: PrinterService;
-  /** Sends the printer its mode, calibration and save commands. */
+  /** Sends the printer its mode, calibration and save commands, and the cut mode RSVP asks for. */
   printerSetup: PrinterSetup;
   legacy: LegacyRelay;
   enroll(request: EnrollRequest): Promise<EnrollOutcome>;
@@ -199,6 +201,7 @@ export function createAppController(deps: ControllerDeps): AppController {
   let lastReconciliation: RelayStatus["reconciliation"] = "pending";
   let lastRelayCounts: RelayStatus["counts"] | null = null;
   let scanTimer: unknown = null;
+  let configTimer: unknown = null;
   let supervisorState: SupervisorState = {
     phase: "idle",
     blockedReason: null,
@@ -456,6 +459,27 @@ export function createAppController(deps: ControllerDeps): AppController {
     const printer = outcome.printers.find((item) => item.id === printerId);
     await prefs.update({ label: outcome.label, printerName: printer?.name ?? null }).catch(() => undefined);
     emit();
+    await applyCutMode(printer?.cutLabels);
+  }
+
+  /**
+   * Sends the cut mode RSVP asks for when it differs from the mode last sent to this queue. Runs on each
+   * config read. It never sends during a label or a printer setup, and a failed send waits for the next read.
+   */
+  async function applyCutMode(cutLabels: boolean | undefined): Promise<void> {
+    // Absent: an older RSVP that does not say, so nothing changes.
+    if (cutLabels === undefined) return;
+    if (!enrolled || prefs.get().revoked || shuttingDown || settingUp || supervisor.jobInFlight()) return;
+    const queue = printerAttached ? queueForRelay() : null;
+    if (!queue || prefs.get().appliedCutModes[queue] === cutLabels) return;
+    const result = await deps.printerSetup.applyMode(queue, cutLabels);
+    if (!result.ok) {
+      log("warn", "printer-setup", `label cut mode not applied: ${result.reason === "failed" ? `failed at ${result.step}` : result.reason}`);
+      return;
+    }
+    log("info", "printer-setup", `label cut mode applied: ${cutLabels ? "cutter" : "tear-off"}`);
+    await prefs.update({ cutLabels, appliedCutModes: { ...prefs.get().appliedCutModes, [queue]: cutLabels } }).catch(() => undefined);
+    emit();
   }
 
   /** Sends one rename and mirrors the name the cloud stored. A rejected token revokes the laptop, as any other call does. */
@@ -628,6 +652,7 @@ export function createAppController(deps: ControllerDeps): AppController {
       await scanOnce();
       if (enrolled) await supervisor.start();
       scanTimer ??= timers.setInterval(() => void scanOnce(), SCAN_INTERVAL_MS);
+      configTimer ??= timers.setInterval(() => void syncCloudNames(), CONFIG_POLL_MS);
       emit();
     },
 
@@ -939,6 +964,8 @@ export function createAppController(deps: ControllerDeps): AppController {
       lastReconciliation = "pending";
       if (scanTimer !== null) timers.clearInterval(scanTimer);
       scanTimer = null;
+      if (configTimer !== null) timers.clearInterval(configTimer);
+      configTimer = null;
       deps.power.dispose();
       const outcome = await supervisor.stop();
       return { outcome, jobInFlight: supervisor.jobInFlight() };

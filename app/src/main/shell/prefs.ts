@@ -30,6 +30,8 @@ export type Prefs = {
   setupComplete: boolean;
   /** Set up printer selects cutter mode (`^MMC`) when on and tear-off mode (`^MMT`) when off. Off until the volunteer turns it on. */
   cutLabels: boolean;
+  /** The cut mode last sent to each printer queue (`true` cutter, `false` tear-off), so an unchanged RSVP setting is not sent again. */
+  appliedCutModes: Record<string, boolean>;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -44,6 +46,7 @@ export const DEFAULT_PREFS: Prefs = {
   revoked: false,
   setupComplete: false,
   cutLabels: false,
+  appliedCutModes: {},
 };
 
 export type PrefsFileSystem = {
@@ -72,6 +75,15 @@ export const nodePrefsFileSystem: PrefsFileSystem = {
 const text = (value: unknown, max = 2048): string | null =>
   typeof value === "string" && value.length > 0 && value.length <= max ? value : null;
 
+/** Keeps only entries whose queue name is usable and whose value is a boolean. A damaged entry is dropped, not guessed. */
+const appliedCutModes = (value: unknown): Record<string, boolean> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const entries = Object.entries(value).filter(
+    (entry): entry is [string, boolean] => typeof entry[1] === "boolean" && entry[0].length > 0 && entry[0].length <= 127,
+  );
+  return Object.fromEntries(entries);
+};
+
 export function parsePrefs(raw: unknown): Prefs {
   const source = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
@@ -86,6 +98,7 @@ export function parsePrefs(raw: unknown): Prefs {
     revoked: source.revoked === true,
     setupComplete: source.setupComplete === true,
     cutLabels: source.cutLabels === true,
+    appliedCutModes: appliedCutModes(source.appliedCutModes),
   };
 }
 
