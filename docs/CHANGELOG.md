@@ -7,6 +7,8 @@ version. [RELEASING.md](RELEASING.md) says where the entries are pasted.
 
 ### Changed
 
-- Set up printer sets tear-off mode unless **Cut labels automatically (printers with a cutter)** is checked on its
-  confirm step. The choice is kept for this laptop and read each time Set up printer starts.
-- Printers set up before this release keep cutting until Set up printer is run again with that box unchecked.
+- Set up printer sets tear-off mode unless cutter mode is chosen. The tray menu asks **Cut labels automatically?**
+  with No as the default. The window's confirm step has the same choice as a checkbox, unchecked by default. The last
+  choice is kept for this laptop.
+- Printers set up before this release keep cutting until Set up printer is run again with tear-off mode chosen (or,
+  once available, the RSVP admin option is set).

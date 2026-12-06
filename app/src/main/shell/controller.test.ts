@@ -1247,28 +1247,61 @@ describe("set up printer", () => {
     expect(h.controller.snapshot().cutLabels).toBe(true);
   });
 
-  it("from the menu, asks and reports with the mode it sets", async () => {
-    const h = await started();
-    await h.controller.setCutLabels(true);
+  it("from the menu, No sends tear-off mode, saves it, and reports tear-off mode", async () => {
+    const h = await started({ ...ENROLLED, prefs: { ...ENROLLED.prefs, cutLabels: true } });
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(false);
     const pending = h.controller.setupPrinterFromMenu();
     await finishStop(h);
     await pending;
-    expect(h.ui.confirmPrinterSetup).toHaveBeenCalledExactlyOnceWith(true);
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", false);
+    expect(h.prefsFs.saved()).toMatchObject({ cutLabels: false });
+    expect(h.controller.snapshot().cutLabels).toBe(false);
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, false);
+  });
+
+  it("from the menu, Yes sends cutter mode, saves it, and reports cutter mode", async () => {
+    const h = await started();
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(true);
+    const pending = h.controller.setupPrinterFromMenu();
+    await finishStop(h);
+    await pending;
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", true);
+    expect(h.prefsFs.saved()).toMatchObject({ cutLabels: true });
+    expect(h.controller.snapshot().cutLabels).toBe(true);
     expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, true);
   });
 
-  it("from the menu, sends the mode shown in the dialog even if the setting changes while it is open", async () => {
-    const h = await started();
-    await h.controller.setCutLabels(true);
-    h.ui.confirmPrinterSetup.mockImplementationOnce(async () => {
-      await h.controller.setCutLabels(false);
-      return true;
-    });
+  it("from the menu, Cancel sends nothing and saves nothing", async () => {
+    const h = await started({ ...ENROLLED, prefs: { ...ENROLLED.prefs, cutLabels: true } });
+    const before = h.prefsFs.saved();
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(null);
+    await h.controller.setupPrinterFromMenu();
+    expect(h.ui.confirmPrinterSetup).toHaveBeenCalledTimes(1);
+    expect(h.printerSetup.run).not.toHaveBeenCalled();
+    expect(h.ui.showPrinterSetupResult).not.toHaveBeenCalled();
+    expect(h.prefsFs.saved()).toEqual(before);
+    expect(h.controller.snapshot().cutLabels).toBe(true);
+  });
+
+  it("from the menu, with no ready queue, sends no queue and still saves the chosen mode", async () => {
+    const h = await started({ ...ENROLLED, scan: NO_PRINTER });
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(true);
+    h.printerSetup.run.mockResolvedValueOnce({ ok: false, reason: "no-queue" });
+    await h.controller.setupPrinterFromMenu();
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(h.prefsFs.saved()).toMatchObject({ cutLabels: true });
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: false, reason: "no-queue" }, true);
+  });
+
+  it("from the menu, still sends the chosen mode when the save fails", async () => {
+    const h = await started({ ...ENROLLED, failPrefsWrites: true });
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(true);
     const pending = h.controller.setupPrinterFromMenu();
     await finishStop(h);
     await pending;
     expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", true);
     expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, true);
+    expect(h.logLines).toContainEqual("warn printer-setup could not save cut labels: Error");
   });
 
   it("passes no queue when no printer is attached, so nothing is sent and the relay is left alone", async () => {
@@ -1429,24 +1462,6 @@ describe("set up printer", () => {
     expect(await pending).toEqual({ ok: false, reason: "failed", step: "calibrate" });
     expect(h.logLines.join("\n")).toContain("failed at calibrate");
     expect(h.logLines.join("\n")).not.toContain("Favor_S1");
-  });
-
-  it("from the menu, asks first and reports the result", async () => {
-    const h = await started();
-    const pending = h.controller.setupPrinterFromMenu();
-    await finishStop(h);
-    await pending;
-    expect(h.ui.confirmPrinterSetup).toHaveBeenCalledTimes(1);
-    expect(h.printerSetup.run).toHaveBeenCalledTimes(1);
-    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledWith({ ok: true }, false);
-  });
-
-  it("from the menu, sends nothing when the volunteer cancels", async () => {
-    const h = await started();
-    h.ui.confirmPrinterSetup.mockResolvedValueOnce(false);
-    await h.controller.setupPrinterFromMenu();
-    expect(h.printerSetup.run).not.toHaveBeenCalled();
-    expect(h.ui.showPrinterSetupResult).not.toHaveBeenCalled();
   });
 });
 

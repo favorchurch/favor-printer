@@ -171,7 +171,7 @@ export function createControllerHarness(options: HarnessOptions = {}) {
     showSetupWindow: vi.fn(),
     closeSetupWindow: vi.fn(),
     askLabelCameOut: vi.fn(async () => true),
-    confirmPrinterSetup: vi.fn(async () => true),
+    confirmPrinterSetup: vi.fn(async (): Promise<boolean | null> => true),
     showPrinterSetupResult: vi.fn(),
     openPrinterSettings: vi.fn(async () => undefined),
   };

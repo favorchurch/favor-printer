@@ -110,7 +110,7 @@ function printerSetupControl(snapshot: AppSnapshot, local: LocalState, a: Action
           PRINTER_SETUP_COPY.cutLabels,
         ),
         actions(
-          button(PRINTER_SETUP_COPY.confirmYes, a.configurePrinter, { primary: true, disabled: local.busy }),
+          button(PRINTER_SETUP_COPY.confirmStart, a.configurePrinter, { primary: true, disabled: local.busy }),
           button("Cancel", a.cancelConfigurePrinter, { disabled: local.busy }),
         ),
       );
