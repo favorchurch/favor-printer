@@ -56,6 +56,8 @@ import { createStartResolver } from "./startGate";
 import type { RelaySupervisor, StartResolution, StopOutcome, SupervisorState } from "./supervisor";
 
 export const SCAN_INTERVAL_MS = 30_000;
+/** How often the cloud config is read again. A cut mode that could not be sent is retried on the next read. */
+export const CONFIG_POLL_MS = 5 * 60_000;
 
 export type SupervisorFactory = (hooks: {
   resolveStart: () => Promise<StartResolution>;
@@ -73,7 +75,7 @@ export type ControllerDeps = {
   prefs: PrefsStore;
   secrets: SecretStore;
   printers: PrinterService;
-  /** Sends the printer its mode, calibration and save commands. */
+  /** Sends the printer its mode, calibration and save commands, and the cut mode RSVP asks for. */
   printerSetup: PrinterSetup;
   legacy: LegacyRelay;
   enroll(request: EnrollRequest): Promise<EnrollOutcome>;
@@ -157,6 +159,14 @@ export type AppController = {
   noRelayEmptySpool(): boolean;
 };
 
+/** The per-queue cut modes with one queue set to `cutLabels`, or forgotten when `cutLabels` is null. */
+function withCutMode(applied: Record<string, boolean>, queue: string, cutLabels: boolean | null): Record<string, boolean> {
+  const next = { ...applied };
+  if (cutLabels === null) delete next[queue];
+  else next[queue] = cutLabels;
+  return next;
+}
+
 /** Shown under the status while the old relay could not be turned off. Printing stays off. */
 export const LEGACY_FAILED_DETAIL = "The old relay could not be turned off. Printing stays off. Ask an admin for help.";
 
@@ -199,6 +209,7 @@ export function createAppController(deps: ControllerDeps): AppController {
   let lastReconciliation: RelayStatus["reconciliation"] = "pending";
   let lastRelayCounts: RelayStatus["counts"] | null = null;
   let scanTimer: unknown = null;
+  let configTimer: unknown = null;
   let supervisorState: SupervisorState = {
     phase: "idle",
     blockedReason: null,
@@ -454,7 +465,36 @@ export function createAppController(deps: ControllerDeps): AppController {
     cloudPrinterIds = outcome.printers.map((printer) => printer.id);
     const printerId = cloudPrinterIds[0];
     const printer = outcome.printers.find((item) => item.id === printerId);
-    await prefs.update({ label: outcome.label, printerName: printer?.name ?? null }).catch(() => undefined);
+    const printerName = printer?.name ?? null;
+    // Written only on a change: this read repeats every few minutes and usually changes nothing.
+    if (prefs.get().label !== outcome.label || prefs.get().printerName !== printerName) {
+      await prefs.update({ label: outcome.label, printerName }).catch(() => undefined);
+    }
+    emit();
+    // On Windows the cut setting belongs to the printer whose serial this laptop verified. With no listed printer carrying that serial, nothing is applied.
+    const paired = prefs.get().pairedUsbSerial;
+    const cutPrinter = isWindows ? outcome.printers.find((item) => paired !== null && item.usbSerial === paired) : printer;
+    await applyCutMode(cutPrinter?.cutLabels);
+  }
+
+  /**
+   * Sends the cut mode RSVP asks for when it differs from the mode last sent to this queue. Runs on each
+   * config read. It never sends during a label or a printer setup, and a failed send waits for the next read.
+   */
+  async function applyCutMode(cutLabels: boolean | undefined): Promise<void> {
+    // Absent: an older RSVP that does not say, so nothing changes.
+    if (cutLabels === undefined) return;
+    if (!enrolled || prefs.get().revoked || shuttingDown || settingUp || supervisor.jobInFlight()) return;
+    // Only a ready queue from a clean listing. CUPS takes jobs for a disabled queue and holds them, and a failed listing leaves the last queue stale.
+    const queue = scan.kind === "found" && scan.queue === "ready" && !scanFailed ? queueForRelay() : null;
+    if (!queue || prefs.get().appliedCutModes[queue] === cutLabels) return;
+    const result = await deps.printerSetup.applyMode(queue, cutLabels);
+    if (!result.ok) {
+      log("warn", "printer-setup", `label cut mode not applied: ${result.reason === "failed" ? `failed at ${result.step}` : result.reason}`);
+      return;
+    }
+    log("info", "printer-setup", `label cut mode applied: ${cutLabels ? "cutter" : "tear-off"}`);
+    await prefs.update({ cutLabels, appliedCutModes: withCutMode(prefs.get().appliedCutModes, queue, cutLabels) }).catch(() => undefined);
     emit();
   }
 
@@ -604,7 +644,11 @@ export function createAppController(deps: ControllerDeps): AppController {
         return report({ ok: false, reason: "busy" });
       }
       await supervisor.settled();
-      return report(await deps.printerSetup.run(queue, cutLabels));
+      const result = await deps.printerSetup.run(queue, cutLabels);
+      // The printer now holds the mode setup sent. After a failure its mode is unknown, so the record is forgotten and the next read sends RSVP's mode again.
+      if (result.ok) await prefs.update({ appliedCutModes: withCutMode(prefs.get().appliedCutModes, queue, cutLabels) }).catch(() => undefined);
+      else if (result.reason === "failed") await prefs.update({ appliedCutModes: withCutMode(prefs.get().appliedCutModes, queue, null) }).catch(() => undefined);
+      return report(result);
     } finally {
       settingUp = false;
       if (!deferred && resumeAfterSetup) await resumeRelay();
@@ -628,6 +672,7 @@ export function createAppController(deps: ControllerDeps): AppController {
       await scanOnce();
       if (enrolled) await supervisor.start();
       scanTimer ??= timers.setInterval(() => void scanOnce(), SCAN_INTERVAL_MS);
+      configTimer ??= timers.setInterval(() => void syncCloudNames(), CONFIG_POLL_MS);
       emit();
     },
 
@@ -719,7 +764,8 @@ export function createAppController(deps: ControllerDeps): AppController {
         const previousSerial = prefs.get().pairedUsbSerial;
         // A revoked laptop that pairs again starts with `revoked: true` on disk: if that is not overwritten, the next start is not paired.
         const wasRevoked = prefs.get().revoked === true;
-        await prefs.update({ label, printerName: printer?.name ?? null, campusId: printer?.campusId ?? null, revoked: false, ...(isWindows ? { pairedUsbSerial: usbSerial } : {}) }).catch(() => {
+        // The record is cleared: a printer that replaced the old one may hold a different mode on the same queue.
+        await prefs.update({ label, printerName: printer?.name ?? null, campusId: printer?.campusId ?? null, revoked: false, appliedCutModes: {}, ...(isWindows ? { pairedUsbSerial: usbSerial } : {}) }).catch(() => {
           // The new values are kept in memory, so printing goes on now; only what loads after a restart is wrong.
           log("warn", "enroll", isWindows && previousSerial !== usbSerial
             ? "could not save the paired printer serial; printing works until Favor Printer restarts, then stays off until this laptop is paired again"
@@ -939,6 +985,8 @@ export function createAppController(deps: ControllerDeps): AppController {
       lastReconciliation = "pending";
       if (scanTimer !== null) timers.clearInterval(scanTimer);
       scanTimer = null;
+      if (configTimer !== null) timers.clearInterval(configTimer);
+      configTimer = null;
       deps.power.dispose();
       const outcome = await supervisor.stop();
       return { outcome, jobInFlight: supervisor.jobInFlight() };

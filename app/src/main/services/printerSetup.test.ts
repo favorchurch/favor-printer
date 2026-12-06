@@ -187,3 +187,77 @@ describe("Windows printer setup", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("mode apply, both senders", () => {
+  const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const PRINT = "C:\\Program Files\\Favor Printer\\resources\\windows\\print-raw.ps1";
+  const senders = [
+    {
+      name: "lp",
+      file: BINARIES.lp,
+      queue: "Favor_S1",
+      accept: () => ok(),
+      make: (run: CommandRunner) => createPrinterSetup({ run }),
+      hasQueue: (args: readonly string[], queue: string) => args[args.indexOf("-d") + 1] === queue,
+    },
+    {
+      name: "PowerShell",
+      file: POWERSHELL,
+      queue: "ZDesigner ZD421-203dpi ZPL",
+      accept: () => ok("FAVOR_SPOOL_ACCEPTED\r\n"),
+      make: (run: CommandRunner) => createWindowsPrinterSetup({ run, powershellPath: POWERSHELL, printPath: PRINT }),
+      hasQueue: (args: readonly string[], queue: string) => args[args.indexOf("-PrinterName") + 1] === queue,
+    },
+  ] as const;
+
+  it.each(senders)("$name sends the mode and the save for each cut setting, and never calibrates", async (sender) => {
+    for (const cutLabels of [false, true]) {
+      const { run, calls } = fakeRunner(sender.accept);
+      expect(await sender.make(run).applyMode(sender.queue, cutLabels)).toEqual({ ok: true });
+      expect(calls.map((call) => call.input)).toEqual([modePayload(cutLabels), SAVE_PAYLOAD]);
+      expect(calls.every((call) => call.file === sender.file && sender.hasQueue(call.args, sender.queue))).toBe(true);
+    }
+  });
+
+  it.each(senders)("$name names the step that failed and sends nothing after it", async (sender) => {
+    const failMode = fakeRunner(() => fail(1, "refused"));
+    expect(await sender.make(failMode.run).applyMode(sender.queue, true)).toEqual({ ok: false, reason: "failed", step: "mode" });
+    expect(failMode.calls).toHaveLength(1);
+
+    const failSave = fakeRunner((_call, index) => (index === 1 ? fail(1, "refused") : sender.accept()));
+    expect(await sender.make(failSave.run).applyMode(sender.queue, false)).toEqual({ ok: false, reason: "failed", step: "save" });
+    expect(failSave.calls).toHaveLength(2);
+  });
+
+  it.each(senders)("$name shares one busy guard with setup in both directions", async (sender) => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { run, calls } = fakeRunner(async (_call, index) => {
+      if (index === 0) await gate;
+      return sender.accept();
+    });
+    const setup = sender.make(run);
+
+    const apply = setup.applyMode(sender.queue, true);
+    await Promise.resolve();
+    expect(await setup.run(sender.queue, false)).toEqual({ ok: false, reason: "busy" });
+    expect(calls).toHaveLength(1);
+    release?.();
+    expect(await apply).toEqual({ ok: true });
+
+    // And the other way: a setup in flight refuses an apply, which sends nothing.
+    let finish: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const second = fakeRunner(async (_call, index) => {
+      if (index === 0) await held;
+      return sender.accept();
+    });
+    const other = sender.make(second.run);
+    const running = other.run(sender.queue, false);
+    await Promise.resolve();
+    expect(await other.applyMode(sender.queue, true)).toEqual({ ok: false, reason: "busy" });
+    expect(second.calls).toHaveLength(1);
+    finish?.();
+    expect(await running).toEqual({ ok: true });
+  });
+});

@@ -5,6 +5,14 @@ version. [RELEASING.md](RELEASING.md) says where the entries are pasted.
 
 ## Unreleased
 
+### Changed
+
+- Hosts now follow the RSVP admin cut option automatically. When RSVP's cut setting for a printer changes, the app
+  sends the matching mode to the printer and saves it, without calibrating or feeding a label. The app reads the
+  setting when it reconnects to RSVP, when the setup window opens, and every five minutes. A send is never made
+  during a label or Set up printer, and a failed send is tried again at the next read. Printing is not blocked.
+  Older RSVP versions that do not send the setting change nothing.
+
 ## 0.3.4
 
 ### Changed

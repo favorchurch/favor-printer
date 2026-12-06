@@ -33,13 +33,14 @@ describe("parsePrefs", () => {
       revoked: true,
       setupComplete: true,
       cutLabels: true,
+      appliedCutModes: { Favor_S1: true, Backup: false },
     };
     expect(parsePrefs(prefs)).toEqual(prefs);
   });
 
   it("drops each invalid field on its own", () => {
     expect(
-      parsePrefs({ openAtLogin: "yes", channel: "nightly", selectedPrinterId: 5, queue: "", label: "x".repeat(500), printerName: "x".repeat(500), campusId: "7", revoked: "true", setupComplete: 1, cutLabels: "yes" }),
+      parsePrefs({ openAtLogin: "yes", channel: "nightly", selectedPrinterId: 5, queue: "", label: "x".repeat(500), printerName: "x".repeat(500), campusId: "7", revoked: "true", setupComplete: 1, cutLabels: "yes", appliedCutModes: [true] }),
     ).toEqual(DEFAULT_PREFS);
   });
 
@@ -48,6 +49,17 @@ describe("parsePrefs", () => {
     expect(parsePrefs({}).cutLabels).toBe(false);
     expect(parsePrefs({ cutLabels: 1 }).cutLabels).toBe(false);
     expect(parsePrefs({ cutLabels: true }).cutLabels).toBe(true);
+  });
+
+  it("keeps the last cut mode per queue only where it is a boolean under a usable name", () => {
+    expect(DEFAULT_PREFS.appliedCutModes).toEqual({});
+    expect(parsePrefs({}).appliedCutModes).toEqual({});
+    expect(parsePrefs({ appliedCutModes: { Favor_S1: true, Backup: false, Damaged: "yes", Other: 1, Missing: null, "": true } }).appliedCutModes)
+      .toEqual({ Favor_S1: true, Backup: false });
+    // The longest queue name CUPS accepts (127) is kept; one character more is dropped.
+    expect(parsePrefs({ appliedCutModes: { ["x".repeat(127)]: true } }).appliedCutModes).toEqual({ ["x".repeat(127)]: true });
+    expect(parsePrefs({ appliedCutModes: { ["x".repeat(128)]: true } }).appliedCutModes).toEqual({});
+    expect(parsePrefs({ appliedCutModes: "Favor_S1" }).appliedCutModes).toEqual({});
   });
 
   it.each([["a fraction", 7.5], ["a string", "7"], ["not finite", Infinity], ["null", null]])("drops a campus id that is %s", (_title, campusId) => {
