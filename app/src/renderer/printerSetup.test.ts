@@ -101,7 +101,7 @@ describe("the confirm copy", () => {
       actions: noop,
     }) as unknown as FakeElement;
     const shown = text(rendered).join(" ");
-    expect(shown).toContain("Set up printer?");
+    expect(shown).toContain("Cut labels automatically?");
     expect(shown).toContain(PRINTER_SETUP_COPY.lead);
     expect(shown).toContain(PRINTER_SETUP_COPY.cutLabels);
   });

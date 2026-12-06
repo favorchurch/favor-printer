@@ -94,8 +94,8 @@ export type ControllerDeps = {
     /** "Did a label come out?" for a test print started from the menu. */
     askLabelCameOut(): Promise<boolean>;
     openPrinterSettings(): Promise<void>;
-    /** "Set up printer" from the menu: calibration moves the media, so ask first. `cutLabels` is the mode that will be set. */
-    confirmPrinterSetup(cutLabels: boolean): Promise<boolean>;
+    /** "Set up printer" from the menu: calibration moves the media, so ask first and let the answer pick the mode. true: cutter mode, false: tear-off, null: cancelled. */
+    confirmPrinterSetup(): Promise<boolean | null>;
     showPrinterSetupResult(result: PrinterSetupResult, cutLabels: boolean): void;
   };
   /** `keepApproval`: a launch-time re-register that must not override Windows' Startup apps on/off state. */
@@ -795,8 +795,13 @@ export function createAppController(deps: ControllerDeps): AppController {
     },
 
     async setupPrinterFromMenu() {
-      const cutLabels = prefs.get().cutLabels;
-      if (!(await deps.ui.confirmPrinterSetup(cutLabels))) return;
+      // The answer to the dialog is the mode that gets sent, whatever the saved setting says. Cancel changes nothing.
+      const cutLabels = await deps.ui.confirmPrinterSetup();
+      if (cutLabels === null) return;
+      // Saving is best effort: the chosen mode is sent even when the save fails.
+      await controller.setCutLabels(cutLabels).catch((error: unknown) =>
+        log("warn", "printer-setup", `could not save cut labels: ${error instanceof Error ? error.name : "error"}`),
+      );
       deps.ui.showPrinterSetupResult(await setUpPrinter(cutLabels), cutLabels);
     },
 

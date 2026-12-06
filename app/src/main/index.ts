@@ -242,16 +242,18 @@ async function runApp(): Promise<void> {
         });
         return response === 0;
       },
-      confirmPrinterSetup: async (cutLabels) => {
+      confirmPrinterSetup: async () => {
+        // Buttons: No (tear-off, the default), Yes (cutter mode), Cancel.
         const { response } = await dialog.showMessageBox({
           type: "question",
-          message: "Set up printer?",
-          detail: `Sets ${printerModeName(cutLabels)}. The printer feeds a few blank labels while it calibrates.`,
-          buttons: ["Set up printer", "Cancel"],
+          message: "Cut labels automatically?",
+          detail: "No sets tear-off mode. Yes sets cutter mode. The printer feeds a few blank labels while it calibrates.",
+          buttons: ["No", "Yes", "Cancel"],
           defaultId: 0,
-          cancelId: 1,
+          cancelId: 2,
         });
-        return response === 0;
+        if (response === 2) return null;
+        return response === 1;
       },
       showPrinterSetupResult: (result, cutLabels) => {
         void dialog.showMessageBox({

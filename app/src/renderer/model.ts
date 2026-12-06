@@ -175,7 +175,7 @@ export const PRINTER_SETUP_COPY = {
   lead: "The printer feeds a few blank labels while it calibrates.",
   cutLabels: "Cut labels automatically (printers with a cutter)",
   start: "Set up printer",
-  confirm: "Set up printer?",
+  confirm: "Cut labels automatically?",
   confirmYes: "Yes, set up printer",
   running: "Setting up the printer...",
   done: "The printer is set up: mode set, calibrated and saved.",
