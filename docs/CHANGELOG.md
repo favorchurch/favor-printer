@@ -5,6 +5,8 @@ version. [RELEASING.md](RELEASING.md) says where the entries are pasted.
 
 ## Unreleased
 
+## 0.3.4
+
 ### Changed
 
 - Set up printer sets tear-off mode unless cutter mode is chosen. The tray menu asks **Cut labels automatically?**
