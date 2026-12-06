@@ -344,6 +344,17 @@ describe("legacy relay migration", () => {
   });
 });
 
+describe("update status for the relay", () => {
+  it("passes the update check's report to the running relay, as the relay parses it", async () => {
+    const h = await started();
+    const status = { channel: "stable", mechanism: "ota", checkedAt: "2026-12-03T09:00:00.000Z", outcome: "up_to_date" } as const;
+    h.controller.setUpdateStatus(status);
+    const forwarded = h.forks.last().messages.slice(1);
+    expect(forwarded).toEqual([{ type: "updateStatus", status }]);
+    expect(forwarded.map(parseParentMessage)).toEqual(forwarded);
+  });
+});
+
 describe("printer attach and detach", () => {
   it("tells the relay when the printer is unplugged and plugged back in", async () => {
     const h = await started();

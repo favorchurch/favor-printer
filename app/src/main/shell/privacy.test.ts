@@ -458,6 +458,26 @@ describe("errors from the updater", () => {
     expectClean(await surface(ctx));
   });
 
+  it("keeps updater text, versions and paths out of the heartbeat's update status", async () => {
+    const ctx = await setup();
+    const { controller, emit } = updaterFlow(ctx);
+    const URL_SEED = "https://github.com/favorchurch/private-repo/releases?token=s3cr3t";
+    const PATH_SEED = "/Users/volunteer/Library/Caches/favor-printer/app-update.yml";
+
+    await controller.checkNow();
+    emit("error", new Error(`${NAME} ${ZPL} ${URL_SEED} ${PATH_SEED}`));
+    expect(controller.heartbeatIdentity()).toEqual({
+      updateStatus: { channel: "stable", mechanism: "ota", checkedAt: expect.any(String), outcome: "failed", error: "Update check failed" },
+    });
+
+    emit("update-available", { version: `${NAME} ${URL_SEED}`, releaseNotes: `${NAME} ${CODE}`, releaseName: PATH_SEED });
+    emit("update-downloaded", { version: `${ZPL} ${PATH_SEED}`, files: [{ url: URL_SEED }], path: PATH_SEED });
+
+    const sent = JSON.stringify(controller.heartbeatIdentity());
+    expectClean({ heartbeat: sent });
+    for (const seed of [URL_SEED, PATH_SEED, "s3cr3t", "https://", "/Users"]) expect(sent).not.toContain(seed);
+  });
+
   it("carries only a timestamp for the last check, never updater text", async () => {
     const ctx = await setup();
     const { emit } = updaterFlow(ctx);

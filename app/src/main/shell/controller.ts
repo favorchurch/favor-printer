@@ -28,7 +28,7 @@ import {
   type UpdateChannel,
   type UpdateState,
 } from "../../shared";
-import type { RelayRenameRequest } from "../../../../vendor/relay/protocol";
+import type { RelayRenameRequest, UpdateStatusReport } from "../../../../vendor/relay/protocol";
 import type { CloudNamesOutcome, RenameCloudDeps } from "../services/rename";
 import type { RelayStatus } from "../../../../vendor/relay/status";
 import {
@@ -142,6 +142,8 @@ export type AppController = {
   openSetup(): void;
 
   setUpdateState(state: UpdateState): void;
+  /** Hands the relay the update check's report, for its heartbeat. */
+  setUpdateStatus(status: UpdateStatusReport): void;
   /** Records when an update check last got an answer from the feed. */
   setUpdateCheckedAt(checkedAt: string): void;
   setPowerContext(context: PowerContext): void;
@@ -965,6 +967,10 @@ export function createAppController(deps: ControllerDeps): AppController {
     setUpdateCheckedAt(checkedAt) {
       updateCheckedAt = checkedAt;
       emit();
+    },
+
+    setUpdateStatus(status) {
+      supervisor.setUpdateStatus(status);
     },
 
     setPowerContext(context) {

@@ -58,6 +58,9 @@ export type ApiClientOptions = {
 
 export type JobCallResult = { kind: "ok"; status: string } | { kind: "stale" };
 
+/** A claim answer plus the cloud's poll hint, read from the `X-Relay-Poll-After-Ms` header (absent from an older cloud). */
+export type ClaimAnswer = ClaimResponse & { pollAfterMs?: number };
+
 export class RelayApiClient {
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
@@ -91,14 +94,17 @@ export class RelayApiClient {
     return response;
   }
 
-  async claim(printerIds: string[], limit: number): Promise<ClaimResponse> {
+  async claim(printerIds: string[], limit: number): Promise<ClaimAnswer> {
     const response = await this.post("/claim", { printerIds, limit });
     if (response.status === 403) {
       const handedOver = await readHandedOver(response);
       if (handedOver) throw new RelayPrinterHandedOverError(handedOver);
     }
     if (!response.ok) throw new RelayNetworkError(`claim answered ${response.status}`);
-    return (await response.json()) as ClaimResponse;
+    const body = (await response.json()) as ClaimResponse;
+    // The cloud's poll hint travels in a header; an older cloud sends none.
+    const hint = response.headers.get("x-relay-poll-after-ms");
+    return hint?.trim() ? { ...body, pollAfterMs: Number(hint) } : body;
   }
 
   async heartbeat(request: HeartbeatRequest): Promise<HeartbeatResponse> {

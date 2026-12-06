@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { UpdateStatusReport } from "../../../../vendor/relay/protocol";
 import type { UpdateChannel, UpdateState } from "../../shared";
 import { createFakeTimers } from "./testing/fakes";
 import {
@@ -17,6 +18,7 @@ function setup(
     check?: () => Promise<void>;
     now?: () => Date;
     onChecked?: (checkedAt: string) => void;
+    onStatus?: (status: UpdateStatusReport) => void;
     noRelayEmptySpool?: () => boolean;
   } = {},
 ) {
@@ -38,6 +40,7 @@ function setup(
     timers: fake.timers,
     now: options.now,
     onChecked: options.onChecked,
+    onStatus: options.onStatus,
   });
   if (options.noRelayEmptySpool) controller.setNoRelayEmptySpool(options.noRelayEmptySpool);
   return { adapter, controller, fake, states, emit: (event: UpdaterEvent) => listener(event) };
@@ -334,5 +337,172 @@ describe("install deferral", () => {
     emit({ kind: "downloaded", version: "0.2.0" });
     controller.jobsSettled(false, 0, "complete");
     expect(adapter.quitAndInstall).not.toHaveBeenCalled();
+  });
+});
+
+describe("heartbeat update status", () => {
+  const AT = "2026-12-03T09:00:00.000Z";
+  const timed = (options: Parameters<typeof setup>[0] = {}) => {
+    let at = AT;
+    return { ...setup({ ...options, now: () => new Date(at) }), setNow: (value: string) => void (at = value) };
+  };
+
+  it("is absent before any check has finished", () => {
+    const { controller, emit } = timed();
+    expect(controller.heartbeatIdentity()).toEqual({});
+    expect("updateStatus" in controller.heartbeatIdentity()).toBe(false);
+    emit({ kind: "checking" });
+    expect("updateStatus" in controller.heartbeatIdentity()).toBe(false);
+  });
+
+  it("reports up to date", () => {
+    const { controller, emit } = timed();
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity()).toEqual({
+      updateStatus: { channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "up_to_date" },
+    });
+  });
+
+  it("reports an available update with its version, while it downloads", () => {
+    const { controller, emit } = timed();
+    emit({ kind: "available", version: "0.4.0" });
+    expect(controller.heartbeatIdentity()).toEqual({
+      updateStatus: { channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "update_available", availableVersion: "0.4.0" },
+    });
+  });
+
+  it("reports a failed check with the fixed label and nothing from the failure", async () => {
+    const message = "ENOTFOUND https://github.com/favorchurch/favor-printer/releases/latest?token=abc123 at /Users/volunteer/Library/app-update.yml";
+    const { controller, emit } = timed({ check: async () => void (() => { throw new Error(message); })() });
+    await controller.checkNow();
+    const identity = controller.heartbeatIdentity();
+    expect(identity).toEqual({
+      updateStatus: { channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "failed", error: "Update check failed" },
+    });
+    const sent = JSON.stringify(identity);
+    for (const leak of ["ENOTFOUND", "https://", "github.com", "token", "abc123", "/Users", "app-update.yml"]) expect(sent).not.toContain(leak);
+
+    emit({ kind: "error" });
+    expect(JSON.stringify(controller.heartbeatIdentity())).not.toContain("/Users");
+  });
+
+  it("replaces the whole report on each check, so a success clears an earlier error", () => {
+    const { controller, emit, setNow } = timed();
+    emit({ kind: "error" });
+    expect(controller.heartbeatIdentity().updateStatus?.error).toBe("Update check failed");
+
+    setNow("2026-12-03T15:00:00.000Z");
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity()).toEqual({
+      updateStatus: { channel: "stable", mechanism: "ota", checkedAt: "2026-12-03T15:00:00.000Z", outcome: "up_to_date" },
+    });
+
+    emit({ kind: "available", version: "0.4.0" });
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity().updateStatus).not.toHaveProperty("availableVersion");
+  });
+
+  it("leaves a version out when it is not one the cloud would accept", () => {
+    const { controller, emit } = timed();
+    for (const version of ["", "https://example.com/x", "/Users/volunteer", ".5", "9".repeat(65)]) {
+      emit({ kind: "available", version });
+      expect(controller.heartbeatIdentity().updateStatus).toMatchObject({ outcome: "update_available" });
+      expect(controller.heartbeatIdentity().updateStatus).not.toHaveProperty("availableVersion");
+    }
+    emit({ kind: "available", version: "0.4.0-beta.2" });
+    expect(controller.heartbeatIdentity().updateStatus?.availableVersion).toBe("0.4.0-beta.2");
+  });
+
+  it("keeps a downloaded update as the headline whatever a later check reports", () => {
+    const { controller, emit } = timed();
+    emit({ kind: "downloaded", version: "0.4.0" });
+    const headline = { channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "update_available", availableVersion: "0.4.0" };
+    expect(controller.heartbeatIdentity()).toEqual({ updateStatus: headline });
+
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity()).toEqual({ updateStatus: headline });
+    emit({ kind: "error" });
+    expect(controller.heartbeatIdentity()).toEqual({ updateStatus: headline });
+  });
+
+  it("follows the channel: stable, then preview after a switch, then stable again", async () => {
+    const { controller, emit, setNow } = timed();
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity().updateStatus?.channel).toBe("stable");
+
+    setNow("2026-12-03T10:00:00.000Z");
+    await controller.setChannel("preview");
+    // The check has not answered yet: the report is still the stable check, not relabelled.
+    expect(controller.heartbeatIdentity().updateStatus).toMatchObject({ channel: "stable", checkedAt: AT });
+    emit({ kind: "available", version: "0.4.0-beta.1" });
+    expect(controller.heartbeatIdentity()).toEqual({
+      updateStatus: { channel: "preview", mechanism: "ota", checkedAt: "2026-12-03T10:00:00.000Z", outcome: "update_available", availableVersion: "0.4.0-beta.1" },
+    });
+
+    setNow("2026-12-03T11:00:00.000Z");
+    await controller.setChannel("stable");
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity().updateStatus).toMatchObject({ channel: "stable", outcome: "up_to_date", checkedAt: "2026-12-03T11:00:00.000Z" });
+  });
+
+  it("starts on the channel the app was launched with", () => {
+    const { controller, emit } = timed({ channel: "preview" });
+    emit({ kind: "not-available" });
+    expect(controller.heartbeatIdentity().updateStatus?.channel).toBe("preview");
+  });
+});
+
+
+describe("handing the report to the relay", () => {
+  const AT = "2026-12-03T09:00:00.000Z";
+  const seen = () => {
+    const reports: UpdateStatusReport[] = [];
+    return { reports, ...setup({ now: () => new Date(AT), onStatus: (status) => reports.push(status) }) };
+  };
+
+  it("hands over nothing before a check has finished", () => {
+    const { reports, emit, controller } = seen();
+    controller.start();
+    emit({ kind: "checking" });
+    expect(reports).toEqual([]);
+  });
+
+  it("hands over the report after each check that changes it, and matches heartbeatIdentity", async () => {
+    const { reports, emit, controller } = seen();
+    emit({ kind: "not-available" });
+    emit({ kind: "available", version: "0.5.0" });
+    emit({ kind: "error" });
+    expect(reports.map((report) => report.outcome)).toEqual(["up_to_date", "update_available", "failed"]);
+    expect(reports.at(-1)).toEqual(controller.heartbeatIdentity().updateStatus);
+  });
+
+  it("does not hand over the same report twice", () => {
+    const { reports, emit } = seen();
+    emit({ kind: "not-available" });
+    emit({ kind: "not-available" });
+    emit({ kind: "checking" });
+    expect(reports).toHaveLength(1);
+  });
+
+  it("hands over a failed check that rejects, with only the fixed label", async () => {
+    const reports: UpdateStatusReport[] = [];
+    const { controller } = setup({
+      now: () => new Date(AT),
+      onStatus: (status) => reports.push(status),
+      check: async () => {
+        throw new Error("ENOTFOUND https://github.com/x /Users/volunteer/app-update.yml");
+      },
+    });
+    await controller.checkNow();
+    expect(reports).toEqual([{ channel: "stable", mechanism: "ota", checkedAt: AT, outcome: "failed", error: "Update check failed" }]);
+  });
+
+  it("hands over the new channel once the switch's check answers", async () => {
+    const { reports, emit, controller } = seen();
+    emit({ kind: "not-available" });
+    await controller.setChannel("preview");
+    expect(reports).toHaveLength(1);
+    emit({ kind: "not-available" });
+    expect(reports.map((report) => report.channel)).toEqual(["stable", "preview"]);
   });
 });
