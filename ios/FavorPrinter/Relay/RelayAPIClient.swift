@@ -16,6 +16,27 @@ enum RelayHostKind: String, Codable, Sendable { case mac, ipad }
 /// A heartbeat's lifecycle. Absent means active to the cloud.
 enum RelayLifecycle: String, Codable, Sendable { case active, paused }
 
+/// The optional `updateStatus` a heartbeat carries once this host has checked for an update. Every member is optional
+/// and a nil member is left out of the JSON, as is the whole object when nothing was checked.
+struct RelayUpdateStatus: Encodable, Sendable, Equatable {
+    enum Channel: String, Encodable, Sendable { case stable, preview }
+    enum Mechanism: String, Encodable, Sendable { case ota, testflight }
+    enum Outcome: String, Encodable, Sendable {
+        case upToDate = "up_to_date"
+        case updateAvailable = "update_available"
+        case failed
+    }
+
+    var channel: Channel?
+    var mechanism: Mechanism?
+    /// ISO 8601 time of the last update check.
+    var checkedAt: String?
+    var availableVersion: String?
+    var outcome: Outcome?
+    /// A fixed label, never a raw error or URL.
+    var error: String?
+}
+
 enum RelayEnrollReason: String, Codable, Sendable, CaseIterable {
     case targetNotFound = "target_not_found"
     case targetDisabled = "target_disabled"
@@ -185,6 +206,7 @@ struct RelayHeartbeatRequest: Encodable, Sendable, Equatable {
     let printerAttached: Bool?
     var hostKind: RelayHostKind? = .ipad
     var lifecycle: RelayLifecycle? = .active
+    var updateStatus: RelayUpdateStatus?
 }
 
 struct RelayHeartbeatResponse: Decodable, Sendable, Equatable {

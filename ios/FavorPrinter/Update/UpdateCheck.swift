@@ -17,6 +17,15 @@ enum DistributionKind: Sendable, Equatable {
         }
     }
 
+    /// How the heartbeat names this install's update mechanism. Nil for development and unknown builds.
+    var reportMechanism: RelayUpdateStatus.Mechanism? {
+        switch self {
+        case .ota: .ota
+        case .testFlight: .testflight
+        case .development, .unknown: nil
+        }
+    }
+
     /// TestFlight installs carry a `sandboxReceipt` and no embedded provisioning profile. An OTA (development-signed)
     /// install carries a profile. Anything else, such as the simulator or an App Store install, is unknown.
     static func classify(isDebugBuild: Bool, receiptName: String?, hasEmbeddedProfile: Bool) -> DistributionKind {
@@ -112,6 +121,17 @@ enum UpdateCheck {
         case tooLarge
         case malformed
         case unknownSchema
+
+        /// What the heartbeat reports: one fixed label per case, so no raw error, status text or URL leaves the iPad.
+        var reportLabel: String {
+            switch self {
+            case .network: "network_error"
+            case .httpStatus: "http_error"
+            case .tooLarge: "response_too_large"
+            case .malformed: "malformed_metadata"
+            case .unknownSchema: "unknown_schema"
+            }
+        }
     }
 
     enum Outcome: Sendable, Equatable {
@@ -125,6 +145,18 @@ enum UpdateCheck {
 
         var isFailure: Bool {
             if case .failed = self { true } else { false }
+        }
+
+        /// The outcome the heartbeat reports, with the version on offer and the failure label. Nil when the check says
+        /// nothing a person could act on (no applicable channel, an unreadable installed build, a feed entry for
+        /// another bundle or channel, a withdrawn or unusable release), so the heartbeat claims nothing then.
+        var reported: (outcome: RelayUpdateStatus.Outcome, availableVersion: String?, error: String?)? {
+            switch self {
+            case .prompt(let prompt): (.updateAvailable, prompt.version, nil)
+            case .noPrompt(.upToDate), .noPrompt(.notReleased): (.upToDate, nil, nil)
+            case .failed(let failure): (.failed, nil, failure.reportLabel)
+            case .noPrompt: nil
+            }
         }
     }
 
