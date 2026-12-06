@@ -56,6 +56,7 @@ import { wirePowerMonitor, type PowerMonitorLike } from "./shell/powerWiring";
 import { createPrefsStore } from "./shell/prefs";
 import { createUtilityRelayForker, relayEntryPath, type UtilityProcessModule } from "./shell/relayEnv";
 import { parseSelfTestArg, runSelfTest } from "./shell/selfTest";
+import { CUT_LABELS_DIALOG, cutLabelsFromResponse } from "./shell/setupChoice";
 import { createRelaySupervisor } from "./shell/supervisor";
 import { createTrayView } from "./shell/tray";
 import { trayIconPng } from "./shell/trayIcons";
@@ -243,17 +244,13 @@ async function runApp(): Promise<void> {
         return response === 0;
       },
       confirmPrinterSetup: async () => {
-        // Buttons: No, tear off (the default); Yes, cut; Cancel.
         const { response } = await dialog.showMessageBox({
           type: "question",
           message: "Cut labels automatically?",
           detail: "No sets tear-off mode. Yes sets cutter mode. The printer feeds a few blank labels while it calibrates.",
-          buttons: ["No, tear off", "Yes, cut", "Cancel"],
-          defaultId: 0,
-          cancelId: 2,
+          ...CUT_LABELS_DIALOG,
         });
-        if (response === 2) return null;
-        return response === 1;
+        return cutLabelsFromResponse(response);
       },
       showPrinterSetupResult: (result, cutLabels) => {
         void dialog.showMessageBox({

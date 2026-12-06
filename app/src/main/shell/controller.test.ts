@@ -1276,10 +1276,21 @@ describe("set up printer", () => {
     const before = h.prefsFs.saved();
     h.ui.confirmPrinterSetup.mockResolvedValueOnce(null);
     await h.controller.setupPrinterFromMenu();
+    expect(h.ui.confirmPrinterSetup).toHaveBeenCalledTimes(1);
     expect(h.printerSetup.run).not.toHaveBeenCalled();
     expect(h.ui.showPrinterSetupResult).not.toHaveBeenCalled();
     expect(h.prefsFs.saved()).toEqual(before);
     expect(h.controller.snapshot().cutLabels).toBe(true);
+  });
+
+  it("from the menu, with no ready queue, sends no queue and still saves the chosen mode", async () => {
+    const h = await started({ ...ENROLLED, scan: NO_PRINTER });
+    h.ui.confirmPrinterSetup.mockResolvedValueOnce(true);
+    h.printerSetup.run.mockResolvedValueOnce({ ok: false, reason: "no-queue" });
+    await h.controller.setupPrinterFromMenu();
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(h.prefsFs.saved()).toMatchObject({ cutLabels: true });
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: false, reason: "no-queue" }, true);
   });
 
   it("from the menu, still sends the chosen mode when the save fails", async () => {
