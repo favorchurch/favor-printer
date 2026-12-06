@@ -28,6 +28,8 @@ export type Prefs = {
   /** The cloud rejected the saved token. Stays until the volunteer enrolls again. */
   revoked: boolean;
   setupComplete: boolean;
+  /** Set up printer selects cutter mode (`^MMC`) when on and tear-off mode (`^MMT`) when off. Off until the volunteer turns it on. */
+  cutLabels: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -41,6 +43,7 @@ export const DEFAULT_PREFS: Prefs = {
   campusId: null,
   revoked: false,
   setupComplete: false,
+  cutLabels: false,
 };
 
 export type PrefsFileSystem = {
@@ -82,6 +85,7 @@ export function parsePrefs(raw: unknown): Prefs {
     campusId: typeof source.campusId === "number" && Number.isInteger(source.campusId) ? source.campusId : null,
     revoked: source.revoked === true,
     setupComplete: source.setupComplete === true,
+    cutLabels: source.cutLabels === true,
   };
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CommandOptions, CommandResult, CommandRunner } from "./command";
 import { BINARIES } from "./command";
-import { CALIBRATE_PAYLOAD, createPrinterSetup, createWindowsPrinterSetup, MODE_PAYLOAD, SAVE_PAYLOAD } from "./printerSetup";
+import { CALIBRATE_PAYLOAD, createPrinterSetup, createWindowsPrinterSetup, modePayload, SAVE_PAYLOAD } from "./printerSetup";
 import { expectArgvOnly, fail, ok } from "./testing/fakes";
 
 type Call = { file: string; args: readonly string[]; input: string | undefined };
@@ -21,10 +21,10 @@ function fakeRunner(reply: (call: Call, index: number) => CommandResult | Promis
 describe("printer setup", () => {
   it("sends mode, calibrate, then save as three separate raw jobs to the queue", async () => {
     const { run, calls } = fakeRunner();
-    const result = await createPrinterSetup({ run }).run("Favor_S1");
+    const result = await createPrinterSetup({ run }).run("Favor_S1", false);
 
     expect(result).toEqual({ ok: true });
-    expect(calls.map((call) => call.input)).toEqual([MODE_PAYLOAD, CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
+    expect(calls.map((call) => call.input)).toEqual(["^XA^MMT^XZ\n", CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
     for (const call of calls) {
       expect(call.file).toBe(BINARIES.lp);
       expect(call.args).toEqual(["-d", "Favor_S1", "-o", "raw"]);
@@ -32,14 +32,27 @@ describe("printer setup", () => {
     expectArgvOnly(calls);
   });
 
+  it.each([
+    [false, "^XA^MMT^XZ\n"],
+    [true, "^XA^MMC^XZ\n"],
+  ] as const)("sends the mode for cut=%s as the first job on the lp path", async (cutLabels, mode) => {
+    const { run, calls } = fakeRunner();
+    await createPrinterSetup({ run }).run("Favor_S1", cutLabels);
+    expect(calls.map((call) => call.input)).toEqual([mode, CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
+  });
+
+  it("builds the mode payload from the cut choice: cutter mode for true, tear-off mode for false", () => {
+    expect(modePayload(false)).toBe("^XA^MMT^XZ\n");
+    expect(modePayload(true)).toBe("^XA^MMC^XZ\n");
+  });
+
   it("keeps the immediate calibrate command out of the mode and save streams", () => {
-    expect(MODE_PAYLOAD).toContain("^MMC");
-    expect(MODE_PAYLOAD).not.toContain("~JC");
+    for (const cutLabels of [false, true]) expect(modePayload(cutLabels)).not.toContain("~JC");
     expect(CALIBRATE_PAYLOAD).toContain("~JC");
     expect(CALIBRATE_PAYLOAD).not.toContain("^");
     expect(SAVE_PAYLOAD).toContain("^JUS");
     expect(SAVE_PAYLOAD).not.toContain("~JC");
-    for (const payload of [MODE_PAYLOAD, SAVE_PAYLOAD]) {
+    for (const payload of [modePayload(false), modePayload(true), SAVE_PAYLOAD]) {
       expect(payload.startsWith("^XA")).toBe(true);
       expect(payload.trimEnd().endsWith("^XZ")).toBe(true);
     }
@@ -55,7 +68,7 @@ describe("printer setup", () => {
       active--;
       return ok();
     });
-    await createPrinterSetup({ run }).run("Q");
+    await createPrinterSetup({ run }).run("Q", false);
     expect(overlapped).toBe(false);
   });
 
@@ -65,7 +78,7 @@ describe("printer setup", () => {
     [2, "save"],
   ] as const)("stops at the first failed step (%i) and reports %s", async (failAt, step) => {
     const { run, calls } = fakeRunner((_call, index) => (index === failAt ? fail(1, "lp: error") : ok()));
-    const result = await createPrinterSetup({ run }).run("Q");
+    const result = await createPrinterSetup({ run }).run("Q", false);
 
     expect(result).toEqual({ ok: false, reason: "failed", step });
     expect(calls).toHaveLength(failAt + 1);
@@ -74,7 +87,7 @@ describe("printer setup", () => {
   it("counts a command that could not start or timed out as a failure", async () => {
     for (const bad of [fail(null, "spawn ENOENT"), fail(null, "", true)]) {
       const { run, calls } = fakeRunner(() => bad);
-      expect(await createPrinterSetup({ run }).run("Q")).toEqual({ ok: false, reason: "failed", step: "mode" });
+      expect(await createPrinterSetup({ run }).run("Q", false)).toEqual({ ok: false, reason: "failed", step: "mode" });
       expect(calls).toHaveLength(1);
     }
   });
@@ -82,8 +95,8 @@ describe("printer setup", () => {
   it("returns no-queue and spawns nothing without a queue", async () => {
     const { run, calls } = fakeRunner();
     const setup = createPrinterSetup({ run });
-    expect(await setup.run(null)).toEqual({ ok: false, reason: "no-queue" });
-    expect(await setup.run("")).toEqual({ ok: false, reason: "no-queue" });
+    expect(await setup.run(null, false)).toEqual({ ok: false, reason: "no-queue" });
+    expect(await setup.run("", false)).toEqual({ ok: false, reason: "no-queue" });
     expect(calls).toHaveLength(0);
   });
 
@@ -96,10 +109,10 @@ describe("printer setup", () => {
     });
     const setup = createPrinterSetup({ run });
 
-    const first = setup.run("Q");
+    const first = setup.run("Q", false);
     await Promise.resolve();
     expect(calls).toHaveLength(1);
-    expect(await setup.run("Q")).toEqual({ ok: false, reason: "busy" });
+    expect(await setup.run("Q", false)).toEqual({ ok: false, reason: "busy" });
     expect(calls).toHaveLength(1);
 
     release?.();
@@ -111,9 +124,9 @@ describe("printer setup", () => {
     let failing = true;
     const { run } = fakeRunner(() => (failing ? fail(1) : ok()));
     const setup = createPrinterSetup({ run });
-    expect(await setup.run("Q")).toMatchObject({ ok: false, reason: "failed" });
+    expect(await setup.run("Q", false)).toMatchObject({ ok: false, reason: "failed" });
     failing = false;
-    expect(await setup.run("Q")).toEqual({ ok: true });
+    expect(await setup.run("Q", false)).toEqual({ ok: true });
   });
 
   it("can run again after the runner rejects", async () => {
@@ -123,9 +136,9 @@ describe("printer setup", () => {
       return ok();
     });
     const setup = createPrinterSetup({ run });
-    await expect(setup.run("Q")).rejects.toThrow("boom");
+    await expect(setup.run("Q", false)).rejects.toThrow("boom");
     rejecting = false;
-    expect(await setup.run("Q")).toEqual({ ok: true });
+    expect(await setup.run("Q", false)).toEqual({ ok: true });
   });
 });
 
@@ -137,14 +150,23 @@ describe("Windows printer setup", () => {
 
   it("sends mode, calibrate, then save as three RAW jobs through the bundled helper, never lp", async () => {
     const { run, calls } = fakeRunner(accepted);
-    expect(await windowsSetup(run).run("ZDesigner ZD421-203dpi ZPL")).toEqual({ ok: true });
+    expect(await windowsSetup(run).run("ZDesigner ZD421-203dpi ZPL", false)).toEqual({ ok: true });
 
-    expect(calls.map((call) => call.input)).toEqual([MODE_PAYLOAD, CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
+    expect(calls.map((call) => call.input)).toEqual(["^XA^MMT^XZ\n", CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
     for (const call of calls) {
       expect(call.file).toBe(POWERSHELL);
       expect(call.args).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-File", PRINT, "-Action", "Print", "-PrinterName", "ZDesigner ZD421-203dpi ZPL"]);
       expect(call.args).not.toContain("-ExecutionPolicy");
     }
+  });
+
+  it.each([
+    [false, "^XA^MMT^XZ\n"],
+    [true, "^XA^MMC^XZ\n"],
+  ] as const)("sends the mode for cut=%s as the first RAW job on the PowerShell path", async (cutLabels, mode) => {
+    const { run, calls } = fakeRunner(accepted);
+    expect(await windowsSetup(run).run("ZDesigner ZD421-203dpi ZPL", cutLabels)).toEqual({ ok: true });
+    expect(calls.map((call) => call.input)).toEqual([mode, CALIBRATE_PAYLOAD, SAVE_PAYLOAD]);
   });
 
   it.each([
@@ -155,13 +177,13 @@ describe("Windows printer setup", () => {
     ["exit 0 without the accepted marker", ok("")],
   ])("stops at the step where %s happens", async (_name, bad) => {
     const { run, calls } = fakeRunner((_call, index) => (index === 1 ? bad : accepted()));
-    expect(await windowsSetup(run).run("Q")).toEqual({ ok: false, reason: "failed", step: "calibrate" });
+    expect(await windowsSetup(run).run("Q", false)).toEqual({ ok: false, reason: "failed", step: "calibrate" });
     expect(calls).toHaveLength(2);
   });
 
   it("returns no-queue and spawns nothing without a queue", async () => {
     const { run, calls } = fakeRunner(accepted);
-    expect(await windowsSetup(run).run(null)).toEqual({ ok: false, reason: "no-queue" });
+    expect(await windowsSetup(run).run(null, false)).toEqual({ ok: false, reason: "no-queue" });
     expect(calls).toHaveLength(0);
   });
 });

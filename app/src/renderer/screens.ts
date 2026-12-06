@@ -32,6 +32,8 @@ export type Actions = {
   cancelConfigurePrinter(): void;
   /** Confirmed: sends mode, calibrate and save to the printer. */
   configurePrinter(): void;
+  /** The cut-labels checkbox on the confirm step. Saved for this laptop. */
+  setCutLabels(enabled: boolean): void;
   openPrinterSettings(): void;
   submitCode(code: string): void;
   requestTestPrint(): void;
@@ -101,6 +103,12 @@ function printerSetupControl(snapshot: AppSnapshot, local: LocalState, a: Action
         { class: "printer-setup", ...attrs },
         h("p", { class: "lead" }, PRINTER_SETUP_COPY.confirm),
         h("p", { class: "hint" }, PRINTER_SETUP_COPY.lead),
+        h(
+          "label",
+          { class: "check" },
+          h("input", { type: "checkbox", checked: snapshot.cutLabels, disabled: local.busy, onchange: (event: Event) => a.setCutLabels((event.target as HTMLInputElement).checked) }),
+          PRINTER_SETUP_COPY.cutLabels,
+        ),
         actions(
           button(PRINTER_SETUP_COPY.confirmYes, a.configurePrinter, { primary: true, disabled: local.busy }),
           button("Cancel", a.cancelConfigurePrinter, { disabled: local.busy }),

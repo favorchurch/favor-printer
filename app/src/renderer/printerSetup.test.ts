@@ -4,7 +4,7 @@ import { printerSetupFailureCopy, type AppSnapshot, type FavorPrinterApi, type P
 import { startApp } from "./app";
 import { createMockApi, FIXTURE_NAMES, fixtureFor } from "./fixtures";
 import { INITIAL_LOCAL, PRINTER_SETUP_COPY } from "./model";
-import { renderScreen } from "./screens";
+import { renderScreen, type Actions } from "./screens";
 
 /** Just enough of a DOM element for `h()`. The renderer runs in a browser; these run in Node. */
 class FakeElement {
@@ -94,7 +94,7 @@ describe("the plug-in screen when Windows has a Zebra queue it cannot use", () =
 });
 
 describe("the confirm copy", () => {
-  it("says it is for Zebra printers with a cutter and that blank labels feed", () => {
+  it("says blank labels feed and offers the cut-labels checkbox", () => {
     const rendered = renderScreen("status", {
       snapshot: fixtureFor("setup-printer-confirm").snapshot,
       local: { ...INITIAL_LOCAL, ...fixtureFor("setup-printer-confirm").local },
@@ -102,7 +102,35 @@ describe("the confirm copy", () => {
     }) as unknown as FakeElement;
     const shown = text(rendered).join(" ");
     expect(shown).toContain("Set up printer?");
-    expect(shown).toContain("For Zebra printers with a cutter. The printer feeds a few blank labels while it calibrates.");
+    expect(shown).toContain(PRINTER_SETUP_COPY.lead);
+    expect(shown).toContain(PRINTER_SETUP_COPY.cutLabels);
+  });
+});
+
+describe("the cut-labels checkbox", () => {
+  const confirm = (cutLabels: boolean, setCutLabels = vi.fn()) => {
+    const fixture = fixtureFor("setup-printer-confirm");
+    const snapshot = { ...fixture.snapshot, cutLabels };
+    const actions = { setCutLabels } as unknown as Actions;
+    const rendered = renderScreen("status", { snapshot, local: { ...INITIAL_LOCAL, ...fixture.local }, actions }) as unknown as FakeElement;
+    return { setCutLabels, rendered };
+  };
+  const checkbox = (root: FakeElement) => descendants(root).find((node) => node.tagName === "input" && node.attrs.get("type") === "checkbox");
+
+  it("is unchecked when the setting is off and checked when it is on", () => {
+    expect(checkbox(confirm(false).rendered)?.attrs.has("checked")).toBe(false);
+    expect(checkbox(confirm(true).rendered)?.attrs.has("checked")).toBe(true);
+  });
+
+  it("sends the box's new value when it changes", () => {
+    const { setCutLabels, rendered } = confirm(false);
+    checkbox(rendered)?.listeners.get("change")?.[0]?.({ target: { checked: true } });
+    expect(setCutLabels).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("is not shown until the volunteer asks to set up", () => {
+    const rendered = renderScreen("status", { snapshot: fixtureFor("setup-printer-confirm").snapshot, local: INITIAL_LOCAL, actions: noop }) as unknown as FakeElement;
+    expect(checkbox(rendered)).toBeUndefined();
   });
 });
 

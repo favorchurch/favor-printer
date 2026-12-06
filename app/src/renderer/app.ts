@@ -71,6 +71,8 @@ export function startApp(root: HTMLElement, api: FavorPrinterApi, snapshot: AppS
       }),
     askConfigurePrinter: () => patch({ printerSetup: { kind: "confirm" } }),
     cancelConfigurePrinter: () => patch({ printerSetup: { kind: "idle" } }),
+    // The main process pushes the snapshot whether or not the save worked, so the box follows what setup will send.
+    setCutLabels: (enabled) => void api.setCutLabels(enabled).catch(() => undefined),
     configurePrinter: () =>
       void (async () => {
         // Only reachable from the confirm step. A second click while it runs finds no button.

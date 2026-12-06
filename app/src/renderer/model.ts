@@ -172,7 +172,8 @@ export const TEST_PRINT_ERROR_COPY: Record<Extract<TestPrintResult, { ok: false 
 
 export const PRINTER_SETUP_COPY = {
   title: "Set up the printer",
-  lead: "For Zebra printers with a cutter. The printer feeds a few blank labels while it calibrates.",
+  lead: "The printer feeds a few blank labels while it calibrates.",
+  cutLabels: "Cut labels automatically (printers with a cutter)",
   start: "Set up printer",
   confirm: "Set up printer?",
   confirmYes: "Yes, set up printer",

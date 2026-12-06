@@ -32,14 +32,22 @@ describe("parsePrefs", () => {
       campusId: 7,
       revoked: true,
       setupComplete: true,
+      cutLabels: true,
     };
     expect(parsePrefs(prefs)).toEqual(prefs);
   });
 
   it("drops each invalid field on its own", () => {
     expect(
-      parsePrefs({ openAtLogin: "yes", channel: "nightly", selectedPrinterId: 5, queue: "", label: "x".repeat(500), printerName: "x".repeat(500), campusId: "7", revoked: "true", setupComplete: 1 }),
+      parsePrefs({ openAtLogin: "yes", channel: "nightly", selectedPrinterId: 5, queue: "", label: "x".repeat(500), printerName: "x".repeat(500), campusId: "7", revoked: "true", setupComplete: 1, cutLabels: "yes" }),
     ).toEqual(DEFAULT_PREFS);
+  });
+
+  it("keeps cut labels off unless it is stored as true", () => {
+    expect(DEFAULT_PREFS.cutLabels).toBe(false);
+    expect(parsePrefs({}).cutLabels).toBe(false);
+    expect(parsePrefs({ cutLabels: 1 }).cutLabels).toBe(false);
+    expect(parsePrefs({ cutLabels: true }).cutLabels).toBe(true);
   });
 
   it.each([["a fraction", 7.5], ["a string", "7"], ["not finite", Infinity], ["null", null]])("drops a campus id that is %s", (_title, campusId) => {

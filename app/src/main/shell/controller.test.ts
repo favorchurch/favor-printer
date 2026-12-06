@@ -1214,27 +1214,67 @@ describe("set up printer", () => {
     const pending = h.controller.configurePrinter();
     await finishStop(h);
     expect(await pending).toEqual({ ok: true });
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1");
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", false);
+  });
+
+  it("sends cutter mode when the saved setting is on", async () => {
+    const h = await started({ ...ENROLLED, prefs: { ...ENROLLED.prefs, cutLabels: true } });
+    const pending = h.controller.configurePrinter();
+    await finishStop(h);
+    await pending;
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", true);
+  });
+
+  it("saves the cut-labels setting and the next setup reads it", async () => {
+    const h = await started();
+    expect(h.controller.snapshot().cutLabels).toBe(false);
+    await h.controller.setCutLabels(true);
+    expect(h.prefsFs.saved()).toMatchObject({ cutLabels: true });
+    expect(h.controller.snapshot().cutLabels).toBe(true);
+
+    const pending = h.controller.configurePrinter();
+    await finishStop(h);
+    await pending;
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", true);
+  });
+
+  it("pushes the snapshot even when the save fails, so the window shows the mode setup will send", async () => {
+    const h = await started({ ...ENROLLED, failPrefsWrites: true });
+    const pushed = vi.fn();
+    h.controller.subscribe(pushed);
+    await expect(h.controller.setCutLabels(true)).rejects.toThrow("disk full");
+    expect(pushed).toHaveBeenLastCalledWith(expect.objectContaining({ cutLabels: true }));
+    expect(h.controller.snapshot().cutLabels).toBe(true);
+  });
+
+  it("from the menu, asks and reports with the mode it sets", async () => {
+    const h = await started();
+    await h.controller.setCutLabels(true);
+    const pending = h.controller.setupPrinterFromMenu();
+    await finishStop(h);
+    await pending;
+    expect(h.ui.confirmPrinterSetup).toHaveBeenCalledExactlyOnceWith(true);
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, true);
   });
 
   it("passes no queue when no printer is attached, so nothing is sent and the relay is left alone", async () => {
     const h = await started({ ...ENROLLED, scan: NO_PRINTER });
     h.printerSetup.run.mockResolvedValueOnce({ ok: false, reason: "no-queue" });
     expect(await h.controller.configurePrinter()).toEqual({ ok: false, reason: "no-queue" });
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null);
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, false);
   });
 
   it("never uses a remembered queue name when the scan has no ready queue", async () => {
     const h = await started({ ...ENROLLED, scan: foundPrinter("missing"), prefs: { ...ENROLLED.prefs, queue: "Remembered" } });
     await h.controller.configurePrinter();
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null);
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, false);
   });
 
   it("passes no queue when the printer's queue is disabled", async () => {
     // The real printer service reports the disabled queue's name, so a stale-name bug cannot hide behind null.
     const h = await started({ ...ENROLLED, scan: { ...foundPrinter("disabled"), queue: "Favor_S1" } });
     await h.controller.configurePrinter();
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null);
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, false);
   });
 
   it("passes no queue when the listing failed after a ready scan, not the stale one", async () => {
@@ -1242,7 +1282,7 @@ describe("set up printer", () => {
     h.state.scan = LIST_FAILED;
     await h.controller.scanPrinters();
     await h.controller.configurePrinter();
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null);
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, false);
   });
 
   it("leaves the relay running when there is nothing to send", async () => {
@@ -1266,7 +1306,7 @@ describe("set up printer", () => {
     await finishStop(h);
     await expect(pending).resolves.toEqual({ ok: true });
     expect(sawStopped).toBe(true);
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1");
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", false);
     expect(h.forks.children).toHaveLength(2);
   });
 
@@ -1384,7 +1424,7 @@ describe("set up printer", () => {
     await pending;
     expect(h.ui.confirmPrinterSetup).toHaveBeenCalledTimes(1);
     expect(h.printerSetup.run).toHaveBeenCalledTimes(1);
-    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledWith({ ok: true });
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledWith({ ok: true }, false);
   });
 
   it("from the menu, sends nothing when the volunteer cancels", async () => {
@@ -1781,13 +1821,13 @@ describe("Windows relay launch and device binding", () => {
     const pending = h.controller.configurePrinter();
     await finishStop(h);
     expect(await pending).toEqual({ ok: true });
-    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1");
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", false);
 
     for (const pairedUsbSerial of [null, "S2"]) {
       const other = await started({ ...current, prefs: { ...current.prefs, pairedUsbSerial } });
       other.printerSetup.run.mockResolvedValueOnce({ ok: false, reason: "no-queue" });
       expect(await other.controller.configurePrinter()).toEqual({ ok: false, reason: "no-queue" });
-      expect(other.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null);
+      expect(other.printerSetup.run).toHaveBeenCalledExactlyOnceWith(null, false);
     }
   });
 

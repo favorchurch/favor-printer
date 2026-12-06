@@ -10,6 +10,7 @@ export function snapshotFor(patch: Partial<AppSnapshot> = {}): AppSnapshot {
     campusId: null,
     paused: false,
     openAtLogin: true,
+    cutLabels: false,
     channel: "stable",
     update: { kind: "idle" },
     updateCheckedAt: null,

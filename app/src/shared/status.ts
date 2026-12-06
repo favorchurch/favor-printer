@@ -71,6 +71,8 @@ export type AppSnapshot = {
   paused: boolean;
   openAtLogin: boolean;
   channel: UpdateChannel;
+  /** Whether Set up printer selects cutter mode. Off means tear-off mode. */
+  cutLabels: boolean;
   update: UpdateState;
   /** ISO time of the last update check that reached the feed and got an answer. Null until one has. */
   updateCheckedAt: string | null;

@@ -21,6 +21,7 @@ export const IPC_CHANNELS = {
   configurePrinter: "favor-printer:configure-printer",
   setPaused: "favor-printer:set-paused",
   setOpenAtLogin: "favor-printer:set-open-at-login",
+  setCutLabels: "favor-printer:set-cut-labels",
   setChannel: "favor-printer:set-channel",
   migrateLegacyRelay: "favor-printer:migrate-legacy-relay",
   renameLaptop: "favor-printer:rename-laptop",
@@ -103,10 +104,12 @@ export type FavorPrinterApi = {
   requestTestPrint(): Promise<TestPrintResult>;
   /** The volunteer's answer to "Did a label come out?". */
   confirmTestPrint(labelCameOut: boolean): Promise<void>;
-  /** Sends the printer its mode, calibration and save commands. Needs a ready queue. */
+  /** Sends the printer its mode, calibration and save commands. The mode follows the cut-labels setting. Needs a ready queue. */
   configurePrinter(): Promise<PrinterSetupResult>;
   setPaused(paused: boolean): Promise<void>;
   setOpenAtLogin(enabled: boolean): Promise<void>;
+  /** Saved for this laptop. The next Set up printer uses it. */
+  setCutLabels(enabled: boolean): Promise<void>;
   setChannel(channel: UpdateChannel): Promise<void>;
   migrateLegacyRelay(): Promise<MigrateLegacyResult>;
   /** Renames this laptop in RSVP. Pairing is unchanged. */
