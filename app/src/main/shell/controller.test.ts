@@ -1257,6 +1257,20 @@ describe("set up printer", () => {
     expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, true);
   });
 
+  it("from the menu, sends the mode shown in the dialog even if the setting changes while it is open", async () => {
+    const h = await started();
+    await h.controller.setCutLabels(true);
+    h.ui.confirmPrinterSetup.mockImplementationOnce(async () => {
+      await h.controller.setCutLabels(false);
+      return true;
+    });
+    const pending = h.controller.setupPrinterFromMenu();
+    await finishStop(h);
+    await pending;
+    expect(h.printerSetup.run).toHaveBeenCalledExactlyOnceWith("Favor_S1", true);
+    expect(h.ui.showPrinterSetupResult).toHaveBeenCalledExactlyOnceWith({ ok: true }, true);
+  });
+
   it("passes no queue when no printer is attached, so nothing is sent and the relay is left alone", async () => {
     const h = await started({ ...ENROLLED, scan: NO_PRINTER });
     h.printerSetup.run.mockResolvedValueOnce({ ok: false, reason: "no-queue" });
