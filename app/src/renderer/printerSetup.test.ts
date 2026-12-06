@@ -94,16 +94,27 @@ describe("the plug-in screen when Windows has a Zebra queue it cannot use", () =
 });
 
 describe("the confirm copy", () => {
-  it("says blank labels feed and offers the cut-labels checkbox", () => {
-    const rendered = renderScreen("status", {
+  const confirmStep = () =>
+    renderScreen("status", {
       snapshot: fixtureFor("setup-printer-confirm").snapshot,
       local: { ...INITIAL_LOCAL, ...fixtureFor("setup-printer-confirm").local },
       actions: noop,
     }) as unknown as FakeElement;
-    const shown = text(rendered).join(" ");
+
+  it("says blank labels feed and offers the cut-labels checkbox", () => {
+    const shown = text(confirmStep()).join(" ");
     expect(shown).toContain("Cut labels automatically?");
     expect(shown).toContain(PRINTER_SETUP_COPY.lead);
     expect(shown).toContain(PRINTER_SETUP_COPY.cutLabels);
+  });
+
+  it("has buttons that read as actions, so the primary one does not answer the question", () => {
+    const step = control(confirmStep());
+    expect(step).toBeDefined();
+    const buttons = descendants(step as FakeElement)
+      .filter((node) => node.tagName === "button")
+      .map((node) => text(node).join(""));
+    expect(buttons).toEqual(["Set up printer", "Cancel"]);
   });
 });
 
@@ -193,7 +204,7 @@ describe("driving the control", () => {
     let release: ((result: PrinterSetupResult) => void) | undefined;
     const { api, root } = start(() => new Promise((resolve) => (release = resolve)));
     buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-    buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+    buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
     expect(control(root)?.attrs.get("data-state")).toBe("running");
     expect(api.configurePrinter).toHaveBeenCalledTimes(1);
 
@@ -207,7 +218,7 @@ describe("driving the control", () => {
     const result: PrinterSetupResult = { ok: false, reason: "failed", step: "save" };
     const { root } = start(async () => result);
     buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-    buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+    buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
     await settle();
     expect(control(root)?.attrs.get("data-state")).toBe("failed");
     expect(text(root)).toContain(printerSetupFailureCopy(result));
@@ -218,7 +229,7 @@ describe("driving the control", () => {
     for (const reason of ["busy", "no-queue"] as const) {
       const { root } = start(async () => ({ ok: false, reason }));
       buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-      buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+      buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
       await settle();
       expect(text(root)).toContain(printerSetupFailureCopy({ ok: false, reason }));
     }
@@ -229,7 +240,7 @@ describe("driving the control", () => {
       throw new Error("Invalid payload");
     });
     buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-    buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+    buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
     await settle();
     expect(control(root)?.attrs.get("data-state")).toBe("failed");
   });
@@ -239,7 +250,7 @@ describe("driving the control", () => {
       throw new Error("Invalid payload");
     });
     buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-    buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+    buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
     await settle();
     const shown = text(root).join(" ");
     expect(shown).not.toMatch(/calibrating|setting the mode|saving/);
@@ -261,7 +272,7 @@ describe("driving the control", () => {
     const root = new FakeElement("div");
     startApp(root as unknown as HTMLElement, api, snapshot);
     buttonLabelled(root, PRINTER_SETUP_COPY.start)?.click();
-    buttonLabelled(root, PRINTER_SETUP_COPY.confirmYes)?.click();
+    buttonLabelled(root, PRINTER_SETUP_COPY.confirmStart)?.click();
     expect(control(root)?.attrs.get("data-state")).toBe("running");
 
     for (const listener of listeners) listener({ ...snapshot, setupStep: null });
