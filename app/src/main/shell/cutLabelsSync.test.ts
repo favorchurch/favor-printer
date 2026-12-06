@@ -9,23 +9,29 @@ import type { CloudNamesOutcome, ScanOutcome } from "../services";
 import { createPrinterSetup, createWindowsPrinterSetup, SAVE_PAYLOAD, type PrinterSetup } from "../services/printerSetup";
 import type { CommandResult, CommandRunner } from "../services/command";
 import { fail, ok } from "../services/testing/fakes";
+import { CONFIG_POLL_MS } from "./controller";
 import type { Prefs } from "./prefs";
 import {
   CREDENTIALS,
   createControllerHarness,
   DEVICE,
   foundPrinter,
+  LIST_FAILED,
   NO_PRINTER,
   type ControllerHarness,
   type HarnessOptions,
 } from "./testing/controllerHarness";
-import { relayStatus } from "./testing/fakeChild";
+import { fireTimer, pendingDelays, relayStatus } from "./testing/fakeChild";
 
 const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 const PRINT = "C:\\Program Files\\Favor Printer\\resources\\windows\\print-raw.ps1";
 const QUEUE = "Favor_S1";
 const CUTTER = "^XA^MMC^XZ\n";
 const TEAR_OFF = "^XA^MMT^XZ\n";
+const CALIBRATE = "~JC\n";
+/** CUPS still takes jobs for a disabled queue, so a scan that names one must not be sent to. */
+const DISABLED_QUEUE: ScanOutcome = { scan: { kind: "found", devices: [DEVICE], selectedId: DEVICE.id, queue: "disabled" }, queue: QUEUE, listFailed: false };
+const OTHER_ZEBRA = { ...DEVICE, id: "usb://Zebra%20Technologies/ZTC%20ZD421?serial=S2", deviceUri: "usb://Zebra%20Technologies/ZTC%20ZD421?serial=S2", usbSerial: "S2" };
 
 type Platform = {
   name: string;
@@ -68,15 +74,17 @@ async function finishStop(h: ControllerHarness) {
 
 /**
  * A started controller whose printer sends go through the real platform sender to a runner that records
- * each raw job. `cut` is what the next config read says; `failNext` makes the next jobs fail.
+ * each raw job. `cut` is what the next config read says. `failNext` makes the next jobs fail, and `refuse`
+ * makes every job whose payload it names fail.
  */
 async function rig(platform: Platform, options: { cut?: boolean; prefs?: Partial<Prefs>; scan?: ScanOutcome } = {}) {
   const sent: { file: string; args: readonly string[]; payload: string | undefined }[] = [];
   let failures = 0;
+  let refuse: (payload: string | undefined) => boolean = () => false;
   const run: CommandRunner = async (file, args, runOptions) => {
     sent.push({ file, args: [...args], payload: runOptions?.input });
-    if (failures > 0) {
-      failures -= 1;
+    if (failures > 0 || refuse(runOptions?.input)) {
+      failures = Math.max(0, failures - 1);
       return fail(1, "refused");
     }
     return platform.accepted;
@@ -105,6 +113,9 @@ async function rig(platform: Platform, options: { cut?: boolean; prefs?: Partial
     failNext: (count: number) => {
       failures = count;
     },
+    refuse: (predicate: (payload: string | undefined) => boolean) => {
+      refuse = predicate;
+    },
   };
 }
 
@@ -118,6 +129,22 @@ describe.each(PLATFORMS)("RSVP cut labels on $name", (platform) => {
     expect(r.h.prefs.get()).toMatchObject({ cutLabels: true, appliedCutModes: { [QUEUE]: true } });
     expect(r.h.controller.snapshot().cutLabels).toBe(true);
     expect(r.h.logLines).toContain("info printer-setup label cut mode applied: cutter");
+  });
+
+  it("sends tear-off mode and saves it on first sight when RSVP says no cutter", async () => {
+    const r = await rig(platform, { cut: false });
+    await r.h.controller.refresh();
+
+    expect(r.payloads()).toEqual([TEAR_OFF, SAVE_PAYLOAD]);
+    expect(r.h.prefs.get()).toMatchObject({ cutLabels: false, appliedCutModes: { [QUEUE]: false } });
+  });
+
+  it("records the mode per queue, so a record for another queue does not stand in for this one", async () => {
+    const r = await rig(platform, { cut: true, prefs: { cutLabels: true, appliedCutModes: { Old_Queue: true } } });
+    await r.h.controller.refresh();
+
+    expect(r.payloads()).toEqual([CUTTER, SAVE_PAYLOAD]);
+    expect(r.h.prefs.get().appliedCutModes).toEqual({ Old_Queue: true, [QUEUE]: true });
   });
 
   it("sends nothing when the cut mode matches the one last sent to this queue", async () => {
@@ -137,22 +164,36 @@ describe.each(PLATFORMS)("RSVP cut labels on $name", (platform) => {
     expect(r.h.prefs.get()).toMatchObject({ cutLabels: false, appliedCutModes: { [QUEUE]: false } });
   });
 
-  it("changes nothing when the cut field is absent, even when the local setting differs", async () => {
-    const r = await rig(platform, { cut: undefined, prefs: { cutLabels: true } });
+  it("changes nothing when the cut field is absent, even with a recorded mode that differs from the local setting", async () => {
+    const r = await rig(platform, { cut: undefined, prefs: { cutLabels: true, appliedCutModes: { [QUEUE]: true } } });
     await r.h.controller.refresh();
 
     expect(r.payloads()).toEqual([]);
-    expect(r.h.prefs.get()).toMatchObject({ cutLabels: true, appliedCutModes: {} });
+    expect(r.h.prefs.get()).toMatchObject({ cutLabels: true, appliedCutModes: { [QUEUE]: true } });
   });
 
-  it("does not send without an attached printer, and sends once one is there", async () => {
-    const r = await rig(platform, { cut: true, scan: NO_PRINTER });
+  it("does not send without an attached printer, even to a remembered queue, and sends once one is there", async () => {
+    const r = await rig(platform, { cut: true, scan: NO_PRINTER, prefs: { queue: QUEUE } });
     await r.h.controller.refresh();
     expect(r.payloads()).toEqual([]);
 
     r.h.state.scan = foundPrinter();
     await r.h.controller.refresh();
     expect(r.payloads()).toEqual([CUTTER, SAVE_PAYLOAD]);
+  });
+
+  it("does not send to a queue CUPS reports disabled, which would hold the mode until it is re-enabled", async () => {
+    const r = await rig(platform, { cut: true, scan: DISABLED_QUEUE });
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([]);
+  });
+
+  // macOS only: Windows clears its queue on a failed listing and stops the relay, which is not this case.
+  it.runIf(platform.name.startsWith("macOS"))("does not send from the queue a clean listing saw before, once the listing fails", async () => {
+    const r = await rig(platform, { cut: true });
+    r.h.state.scan = LIST_FAILED;
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([]);
   });
 
   it("defers while a label is sending and sends after it finishes", async () => {
@@ -175,22 +216,75 @@ describe.each(PLATFORMS)("RSVP cut labels on $name", (platform) => {
 
     await finishStop(r.h);
     await setup;
-    expect(r.payloads()).toEqual([TEAR_OFF, "~JC\n", SAVE_PAYLOAD]);
+    expect(r.payloads()).toEqual([TEAR_OFF, CALIBRATE, SAVE_PAYLOAD]);
+  });
+
+  it("after Set up printer sends a different mode, the next read sends RSVP's mode again", async () => {
+    const r = await rig(platform, { cut: true });
+    await r.h.controller.refresh();
+    await r.h.controller.setCutLabels(false);
+    const setup = r.h.controller.configurePrinter();
+    await finishStop(r.h);
+    expect(await setup).toEqual({ ok: true });
+
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([CUTTER, SAVE_PAYLOAD, TEAR_OFF, CALIBRATE, SAVE_PAYLOAD, CUTTER, SAVE_PAYLOAD]);
+  });
+
+  it("after a Set up printer that fails partway, the next read sends RSVP's mode again", async () => {
+    const r = await rig(platform, { cut: true });
+    await r.h.controller.refresh();
+    await r.h.controller.setCutLabels(false);
+    r.refuse((payload) => payload === CALIBRATE);
+    const setup = r.h.controller.configurePrinter();
+    await finishStop(r.h);
+    expect(await setup).toEqual({ ok: false, reason: "failed", step: "calibrate" });
+
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([CUTTER, SAVE_PAYLOAD, TEAR_OFF, CALIBRATE, CUTTER, SAVE_PAYLOAD]);
+  });
+
+  it("sends the mode again after pairing, since a printer that replaced the old one may hold its own mode", async () => {
+    const r = await rig(platform, { cut: true });
+    await r.h.controller.refresh();
+    const pairing = r.h.controller.enroll("123456");
+    await finishStop(r.h);
+    expect(await pairing).toEqual({ ok: true });
+
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([CUTTER, SAVE_PAYLOAD, CUTTER, SAVE_PAYLOAD]);
+  });
+
+  it("reads the cloud config again every five minutes", async () => {
+    const r = await rig(platform, { cut: true });
+    expect(pendingDelays(r.h.timers)).toContain(CONFIG_POLL_MS);
   });
 
   it("retries a failed send on a later config poll, and printing is not blocked meanwhile", async () => {
     const r = await rig(platform, { cut: true });
+    r.h.forks.last().emitMessage({ type: "event", event: relayStatus({ cloud: "unreachable" }) });
     r.failNext(1);
     await r.h.controller.refresh();
 
     expect(r.payloads()).toEqual([CUTTER]);
     expect(r.h.prefs.get()).toMatchObject({ cutLabels: false, appliedCutModes: {} });
     expect(r.h.logLines).toContain("warn printer-setup label cut mode not applied: failed at mode");
-    expect(r.h.controller.snapshot().enrolled).toBe(true);
-    expect(r.h.supervisorPhase()).not.toBe("blocked");
+    // The same relay child keeps running: nothing was stopped and no restart was started.
+    expect(r.h.supervisorPhase()).toBe("running");
+    expect(r.h.forks.children).toHaveLength(1);
+    expect(r.h.forks.last().types()).not.toContain("stop");
 
-    r.h.timers.fire("interval");
+    fireTimer(r.h.timers, CONFIG_POLL_MS);
     await vi.waitFor(() => expect(r.payloads()).toEqual([CUTTER, CUTTER, SAVE_PAYLOAD]));
     expect(r.h.prefs.get()).toMatchObject({ cutLabels: true, appliedCutModes: { [QUEUE]: true } });
+  });
+});
+
+describe("Windows, when the scanned Zebra is not the paired one", () => {
+  it("sends nothing, because its queue is not the one this laptop verified", async () => {
+    const other: ScanOutcome = { scan: { kind: "found", devices: [OTHER_ZEBRA], selectedId: OTHER_ZEBRA.id, queue: "ready" }, queue: QUEUE, listFailed: false };
+    const r = await rig(PLATFORMS[1]!, { cut: true, scan: other });
+    await r.h.controller.refresh();
+    expect(r.payloads()).toEqual([]);
   });
 });

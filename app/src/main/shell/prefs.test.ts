@@ -56,6 +56,8 @@ describe("parsePrefs", () => {
     expect(parsePrefs({}).appliedCutModes).toEqual({});
     expect(parsePrefs({ appliedCutModes: { Favor_S1: true, Backup: false, Damaged: "yes", Other: 1, Missing: null, "": true } }).appliedCutModes)
       .toEqual({ Favor_S1: true, Backup: false });
+    // The longest queue name CUPS accepts (127) is kept; one character more is dropped.
+    expect(parsePrefs({ appliedCutModes: { ["x".repeat(127)]: true } }).appliedCutModes).toEqual({ ["x".repeat(127)]: true });
     expect(parsePrefs({ appliedCutModes: { ["x".repeat(128)]: true } }).appliedCutModes).toEqual({});
     expect(parsePrefs({ appliedCutModes: "Favor_S1" }).appliedCutModes).toEqual({});
   });

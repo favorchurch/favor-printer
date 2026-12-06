@@ -20,6 +20,8 @@ export const CALIBRATE_PAYLOAD = "~JC\n";
 /** Writes the current settings to the printer's flash so they survive a power cycle. */
 export const SAVE_PAYLOAD = "^XA^JUS^XZ\n";
 
+type Step = { step: PrinterSetupStep; payload: string };
+
 /**
  * Mode first, calibrate, then save. Order matters: calibration measures the stock under the mode
  * that is already set, and saving stores what calibration found. Each payload is its own job so CUPS
@@ -44,8 +46,6 @@ function modeSteps(cutLabels: boolean): readonly Step[] {
     { step: "save", payload: SAVE_PAYLOAD },
   ];
 }
-
-type Step = { step: PrinterSetupStep; payload: string };
 
 export type PrinterSetup = {
   /** `cutLabels` picks the print mode for this run. `no-queue` and `busy` spawn nothing. A failure stops at that step and names it. */
