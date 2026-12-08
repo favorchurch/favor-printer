@@ -5,6 +5,8 @@ version. [RELEASING.md](RELEASING.md) says where the entries are pasted.
 
 ## Unreleased
 
+## 0.3.5
+
 ### Changed
 
 - Hosts now follow the RSVP admin cut option automatically. When RSVP's cut setting for a printer changes, the app
