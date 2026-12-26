@@ -29,8 +29,9 @@ internal tester first, and the iPad must be signed in to the Apple ID of that us
 2. **Install TestFlight.** If the iPad does not have TestFlight, the invite opens the App Store page for it. Install
    it, then reopen the invite.
 3. **Install Favor Printer.** In TestFlight, tap **Install** next to Favor Printer.
-4. Continue with steps 3 to 7 of the OTA runbook below: turn the driver on, replug the Zebra, check the app, enroll
-   with a one-time code and leave **Keep running in background** on. There is no "trust the developer" step.
+4. Continue with steps 3 to 6 of the OTA runbook below: turn the driver on, replug the Zebra, check the app, enroll
+   with a one-time code. There is no "trust the developer" step. This build prints only while Favor Printer is in front
+   on the iPad, and has no **Keep running in background** setting.
 
 If the iPad already has an OTA build, see [Constraints](#constraints) before installing from TestFlight.
 
@@ -241,7 +242,7 @@ then:
 
 ## Maintainer runbook: TestFlight
 
-The TestFlight channel ships the `TestFlight` configuration, the Internal build signed for App Store Connect. The
+The TestFlight channel ships the `TestFlight` configuration, a foreground-only build signed for App Store Connect. The
 prerequisites (Apple's DriverKit USB entitlement approval on the distribution profile, the App Store Connect app
 record, the distribution certificate and the API key), the build number rule and the exact commands are in the
 "TestFlight build" section of `ios/README.md` on `main`. Do not copy the commands here.
@@ -263,9 +264,10 @@ record, the distribution certificate and the API key), the build number rule and
 
 ### Constraints
 
-- The keep-alive build plays a silent audio loop to stay alive in the background. That violates App Store guideline
-  2.5.4, so it may go to **internal TestFlight only**. Never add it to external testers and never submit it for App
-  Store review.
+- The keep-alive (Internal, OTA) build plays a silent audio loop to stay alive in the background. That violates App
+  Store guideline 2.5.4, so it never goes to TestFlight or App Store review.
+- The TestFlight build has no keep-alive and goes to **internal TestFlight only**. Never add it to external testers and
+  never submit it for App Store review.
 - OTA and TestFlight builds share bundle ID `church.favor.printer.ios`. Installing a TestFlight build over an OTA build
   (or the reverse) replaces it, and the iPad keeps one copy. After switching, open Favor Printer and confirm on the
   status screen that the iPad is still enrolled. If it is not, enroll again with a one-time code from an RSVP
