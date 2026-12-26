@@ -27,6 +27,14 @@ struct DistributionConfigTests {
         #expect(personalities.values.allSatisfy { $0["idVendor"] as? Int == 2655 })
     }
 
+    /// App Store Connect refuses the upload otherwise: 90939 (file name) and 90940 (display name).
+    @Test func theDextIsNamedAfterItsBundleIdAndHasADisplayName() throws {
+        let project = try String(contentsOf: Self.ios.appending(path: "project.yml"), encoding: .utf8)
+        #expect(project.contains("    productName: church.favor.printer.ios.driver\n"))
+        #expect(project.contains("        PRODUCT_BUNDLE_IDENTIFIER: church.favor.printer.ios.driver\n        PRODUCT_NAME: \"$(PRODUCT_BUNDLE_IDENTIFIER)\"\n"))
+        #expect(try Self.plist("FavorPrinterDriver/Info.plist")["CFBundleDisplayName"] as? String == "Favor Printer")
+    }
+
     /// Guideline 2.5.4: the silent-audio keep-alive ships only in the development-signed Internal build.
     @Test func theTestFlightBuildIsForegroundOnly() throws {
         let project = try String(contentsOf: Self.ios.appending(path: "project.yml"), encoding: .utf8)

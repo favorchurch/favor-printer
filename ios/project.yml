@@ -102,6 +102,8 @@ targets:
 
   FavorPrinterDriver:
     type: driver-extension
+    # App Store Connect rejects a dext whose file name is not <bundle id>.dext (error 90939).
+    productName: church.favor.printer.ios.driver
     platform: iOS
     sources:
       - path: FavorPrinterDriver
@@ -126,6 +128,8 @@ targets:
         MARKETING_VERSION: 0.3.4
         OTHER_LDFLAGS: ["-framework", "DriverKit", "-framework", "USBDriverKit"]
         PRODUCT_BUNDLE_IDENTIFIER: church.favor.printer.ios.driver
+        PRODUCT_NAME: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        PRODUCT_MODULE_NAME: FavorPrinterDriver
         # The dext ships inside the app (SystemExtensions); installing it as its own archive product makes the archive non-exportable.
         SKIP_INSTALL: YES
         SDKROOT: driverkit
