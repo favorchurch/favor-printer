@@ -27,6 +27,15 @@ struct DistributionConfigTests {
         #expect(personalities.values.allSatisfy { $0["idVendor"] as? Int == 2655 })
     }
 
+    /// Guideline 2.5.4: the silent-audio keep-alive ships only in the development-signed Internal build.
+    @Test func theTestFlightBuildIsForegroundOnly() throws {
+        let project = try String(contentsOf: Self.ios.appending(path: "project.yml"), encoding: .utf8)
+        #expect(project.components(separatedBy: "INTERNAL_KEEPALIVE").count == 2, "only Internal defines it")
+        #expect(project.contains("    TestFlight:\n      <<: *releaseSettings\n"))
+        #expect(project.contains("        TestFlight:\n          INFOPLIST_FILE: Config/Info.plist\n"))
+        #expect(try Self.plist("Config/Info.plist")["UIBackgroundModes"] == nil)
+    }
+
     @Test func theTestFlightExportTargetsAppStoreConnectForTheTeam() throws {
         let options = try Self.plist("Config/ExportOptions-TestFlight.plist")
         #expect(options["method"] as? String == "app-store-connect")

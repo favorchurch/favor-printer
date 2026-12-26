@@ -7,7 +7,7 @@ struct SetupSignals: Sendable, Equatable {
     var enrollment: HostEnrollment
     var printerName: String?
     var isGuidedAccessEnabled: Bool
-    /// nil when this build has no keep-alive (everything but Internal and TestFlight): the background step is hidden.
+    /// nil when this build has no keep-alive (everything but Internal): the background step is hidden.
     var keepAlivePreferenceEnabled: Bool?
     var isKeepAliveActive: Bool
     var isKeepAliveInterrupted: Bool

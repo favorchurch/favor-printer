@@ -40,12 +40,12 @@ settings:
       SWIFT_COMPILATION_MODE: wholemodule
       VALIDATE_PRODUCT: YES
     # Internal is Release plus the supported silent-audio keep-alive. Development-signed, never for the App Store.
-    Internal: &keepAliveSettings
+    Internal:
       <<: *releaseSettings
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) INTERNAL_KEEPALIVE"
-    # TestFlight is Internal's keep-alive build signed for App Store Connect, internal testing only (guideline 2.5.4).
+    # TestFlight is Release (foreground-only, no keep-alive) signed for App Store Connect, internal testing only.
     TestFlight:
-      <<: *keepAliveSettings
+      <<: *releaseSettings
 
 targets:
   FavorPrinter:
@@ -90,13 +90,13 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         TARGETED_DEVICE_FAMILY: "2"
       configs:
-        # UIBackgroundModes `audio` exists only in Debug (experiment), Internal and TestFlight (supported keep-alive).
+        # UIBackgroundModes `audio` exists only in Debug (experiment) and Internal (supported keep-alive).
         Debug:
           INFOPLIST_FILE: Config/Info-Debug.plist
         Internal:
           INFOPLIST_FILE: Config/Info-Internal.plist
         TestFlight:
-          INFOPLIST_FILE: Config/Info-Internal.plist
+          INFOPLIST_FILE: Config/Info.plist
         Release:
           INFOPLIST_FILE: Config/Info.plist
 

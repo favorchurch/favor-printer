@@ -35,7 +35,7 @@ struct UpdateConfigTests {
     }
 
     @Test func everyBuildConfigurationDeclaresAnHTTPSMetadataURL() throws {
-        let pairs = [("Debug", "Info-Debug"), ("Internal", "Info-Internal"), ("TestFlight", "Info-Internal"), ("Release", "Info")]
+        let pairs = [("Debug", "Info-Debug"), ("Internal", "Info-Internal"), ("TestFlight", "Info"), ("Release", "Info")]
         for (xcconfig, plist) in pairs {
             let text = try String(contentsOf: Self.ios.appending(path: "Config/\(xcconfig).xcconfig"), encoding: .utf8)
             let line = try #require(text.split(separator: "\n").first { $0.hasPrefix("UPDATE_METADATA_URL") }, "\(xcconfig)")

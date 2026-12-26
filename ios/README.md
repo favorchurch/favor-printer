@@ -88,26 +88,26 @@ Xcode's Product > Archive uses the scheme's archive configuration (Release), so 
 - The development profile expires (about 1 year). Rebuild and reinstall before then.
 - After install, turn the driver on in Settings > Favor Printer > Drivers and replug the printer.
 - Silent-audio keep-alive violates App Store guideline 2.5.4. This build is internal only: never submit it to
-  the App Store. Use the TestFlight configuration for internal TestFlight testing.
+  the App Store. Use the TestFlight configuration (foreground-only) for internal TestFlight testing.
 
 ## TestFlight build
 
-The `TestFlight` configuration is the Internal build signed for App Store Connect. It is Release settings plus
-`INTERNAL_KEEPALIVE`, `Config/Info-Internal.plist` (`UIBackgroundModes` = `audio`), `https://rsvp.favor.church` and no
-DEBUG code (no fake relay, fake transport or diagnostics). What differs:
+The `TestFlight` configuration is Release signed for App Store Connect, and is **foreground-only**: no
+`INTERNAL_KEEPALIVE`, no background mode (`Config/Info.plist`), `https://rsvp.favor.church` and no DEBUG code (no fake
+relay, fake transport or diagnostics). Keep the app in front to print. What differs:
 
 | | Internal | TestFlight | Release |
 | --- | --- | --- | --- |
-| Keep-alive and `audio` background mode | yes | yes | no |
+| Keep-alive and `audio` background mode | yes | no | no |
 | Signing | development profile | App Store distribution profile (export re-signs the archive) | not distributed |
 | Dext USB entitlement | `idVendor` `"*"` | `idVendor` integer `2655` (`FavorPrinterDriver/FavorPrinterDriver-TestFlight.entitlements`) | `"*"` |
 | Export options | `Config/ExportOptions.plist` (`debugging`) | `Config/ExportOptions-TestFlight.plist` (`app-store-connect`) | none |
 | Export compliance | declared | declared (`ITSAppUsesNonExemptEncryption` false: HTTPS only) | declared |
 
-**The keep-alive makes this build internal testing only.** Silent-audio keep-alive violates App Store guideline 2.5.4:
-never add it to external TestFlight testing or submit it for App Store review. The export options set
-`testFlightInternalTestingOnly` to mark the build internal-only, but that is a safeguard, not the control: add only
-internal testers (users with an App Store Connect role on the team).
+**This build is for internal testing only.** Do not add it to external TestFlight testing or submit it for App Store
+review. The export options set `testFlightInternalTestingOnly` to mark the build internal-only, but that is a safeguard,
+not the control: add only internal testers (users with an App Store Connect role on the team). Never bring the
+silent-audio keep-alive into this configuration (App Store guideline 2.5.4).
 
 Prerequisites (none of them can be done from this repo):
 
@@ -300,9 +300,9 @@ no labels or ZPL. The flag is ignored in Release and does not make background pr
 A second DEBUG experiment, `-FavorHostKeepAliveAudio`, implies the first and also plays a looping silent buffer
 (`.playback`, `.mixWithOthers`) while backgrounded, to try to keep the app running past the background task. Audio
 starts on `.background`, stops on `.active` and re-activates after an interruption; these events are recorded in the
-Background experiment section. The `audio` UIBackgroundModes entry exists only in the Debug, Internal and TestFlight Info.plists
-(`Config/Info-Debug.plist`, `Config/Info-Internal.plist`, used by both Internal and TestFlight), never in Release. This is unsupported: App Store review (guideline 2.5.4) rejects silent-audio keep-alive,
-so it suits only internal or ad hoc distribution and internal TestFlight testing. The flag is ignored in Release.
+Background experiment section. The `audio` UIBackgroundModes entry exists only in the Debug and Internal Info.plists
+(`Config/Info-Debug.plist`, `Config/Info-Internal.plist`), never in TestFlight or Release. This is unsupported: App Store review (guideline 2.5.4) rejects silent-audio keep-alive,
+so it suits only the development-signed Internal build. The flag is ignored in Release.
 
 ### Fake relay and fake transport (DEBUG)
 
