@@ -31,7 +31,8 @@ internal tester first, and the iPad must be signed in to the Apple ID of that us
 3. **Install Favor Printer.** In TestFlight, tap **Install** next to Favor Printer.
 4. Continue with steps 3 to 6 of the OTA runbook below: turn the driver on, replug the Zebra, check the app, enroll
    with a one-time code. There is no "trust the developer" step. This build prints only while Favor Printer is in front
-   on the iPad, and has no **Keep running in background** setting.
+   on the iPad, and has no **Keep running in background** setting. In iPad Settings, set **Display & Brightness >
+   Auto-Lock** to **Never** while printing, because locking the iPad also stops printing.
 
 If the iPad already has an OTA build, see [Constraints](#constraints) before installing from TestFlight.
 
